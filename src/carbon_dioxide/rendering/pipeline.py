@@ -7,12 +7,17 @@ import pygame
 
 from ..core.camera import Camera
 from ..domain.catalogs.zones import DEFAULT_ZONE, ZoneDef
-from ..domain.meshes import Color, Mesh2D, Palette
+from ..domain.meshes import Color, Mesh2D, Palette, Point2D, PolyFacet
 
 # Mesh surface baking defaults
 MESH_SURFACE_PAD = 4.0
 FALLBACK_FILL: Color = (255, 0, 255)
 FALLBACK_OUTLINE: Color = (30, 30, 30)
+
+# Three-tone top-left relighting thresholds for flipped meshes
+THREE_TONE_ROLES = ("light", "base", "shade")
+TOP_LEFT_LIGHT_THRESHOLD = 0.80
+BOTTOM_RIGHT_SHADE_THRESHOLD = 0.25
 
 # Isometric chunk grid layout (staggered rows form a seamless 4x4 diamond repeat)
 CHUNK_COLUMNS = 4
@@ -53,23 +58,25 @@ class SurfaceCache:
         if cached is not None:
             return cached
 
-        baked = self._bake_mesh(mesh, palette, quantized_scale)
-        if flip_x:
-            flipped_surface = pygame.transform.flip(baked.surface, True, False)
-            baked = BakedSprite(
-                surface=flipped_surface,
-                offset_x=flipped_surface.get_width() - baked.offset_x,
-                offset_y=baked.offset_y,
-            )
-
+        baked = self._bake_mesh(mesh, palette, quantized_scale, flip_x=flip_x)
         self._cache[cache_key] = baked
 
         return baked
 
-    def _bake_mesh(self, mesh: Mesh2D, palette: Palette, scale: float) -> BakedSprite:
-        """Rasterize a Mesh2D's facets onto a tightly bounded transparent surface."""
-        all_x = [point[0] for facet in mesh.facets for point in facet.points]
-        all_y = [point[1] for facet in mesh.facets for point in facet.points]
+    def _bake_mesh(
+        self,
+        mesh: Mesh2D,
+        palette: Palette,
+        scale: float,
+        flip_x: bool = False,
+    ) -> BakedSprite:
+        """Rasterize a Mesh2D, mirroring geometry and keeping top-left lighting when flipped."""
+        facets = _mirror_facets(mesh.facets) if flip_x else mesh.facets
+        pivot_x = -mesh.pivot[0] if flip_x else mesh.pivot[0]
+        pivot_y = mesh.pivot[1]
+
+        all_x = [point[0] for facet in facets for point in facet.points]
+        all_y = [point[1] for facet in facets for point in facet.points]
 
         min_x = (min(all_x) - MESH_SURFACE_PAD) * scale
         max_x = (max(all_x) + MESH_SURFACE_PAD) * scale
@@ -83,12 +90,12 @@ class SurfaceCache:
         origin_x = -min_x
         origin_y = -min_y
 
-        for facet in mesh.facets:
+        for facet, role in _facets_with_roles(facets, relight=flip_x):
             screen_points = [
                 (origin_x + x * scale, origin_y + y * scale)
                 for (x, y) in facet.points
             ]
-            fill_color = palette.get(facet.color_role, FALLBACK_FILL)
+            fill_color = palette.get(role, FALLBACK_FILL)
             pygame.draw.polygon(surface, fill_color, screen_points)
 
             if facet.outline_role is not None:
@@ -98,9 +105,71 @@ class SurfaceCache:
 
         return BakedSprite(
             surface=surface,
-            offset_x=origin_x + mesh.pivot[0] * scale,
-            offset_y=origin_y + mesh.pivot[1] * scale,
+            offset_x=origin_x + pivot_x * scale,
+            offset_y=origin_y + pivot_y * scale,
         )
+
+
+def _mirror_facets(facets: tuple[PolyFacet, ...]) -> tuple[PolyFacet, ...]:
+    """Mirror facet X coordinates around zero so shape flips without flipping the surface."""
+    mirrored: list[PolyFacet] = []
+
+    for facet in facets:
+        flipped_points: tuple[Point2D, ...] = tuple((-x, y) for (x, y) in facet.points)
+        mirrored.append(
+            PolyFacet(
+                points=flipped_points,
+                color_role=facet.color_role,
+                outline_role=facet.outline_role,
+                stroke=facet.stroke,
+            )
+        )
+
+    return tuple(mirrored)
+
+
+def _facet_center(facet: PolyFacet) -> Point2D:
+    """Return the average point of a polygon facet."""
+    count = len(facet.points)
+    sum_x = sum(point[0] for point in facet.points)
+    sum_y = sum(point[1] for point in facet.points)
+
+    return sum_x / count, sum_y / count
+
+
+def _facets_with_roles(
+    facets: tuple[PolyFacet, ...],
+    relight: bool,
+) -> list[tuple[PolyFacet, str]]:
+    """Pair each facet with its color role, re-scoring 3-tone meshes for top-left light."""
+    if not relight:
+        return [(facet, facet.color_role) for facet in facets]
+
+    # Higher score means closer to the top-left light (-X, -Y).
+    scores = [-(center_x + center_y) for (center_x, center_y) in map(_facet_center, facets)]
+    min_score = min(scores)
+    span = max(scores) - min_score
+
+    if span <= 1e-6:
+        return [(facet, facet.color_role) for facet in facets]
+
+    paired: list[tuple[PolyFacet, str]] = []
+    for facet, score in zip(facets, scores, strict=True):
+        if facet.color_role not in THREE_TONE_ROLES:
+            paired.append((facet, facet.color_role))
+            continue
+
+        normalized = (score - min_score) / span
+        if normalized >= TOP_LEFT_LIGHT_THRESHOLD:
+            role = "light"
+        elif normalized <= BOTTOM_RIGHT_SHADE_THRESHOLD:
+            role = "shade"
+        else:
+            role = "base"
+
+        paired.append((facet, role))
+
+    return paired
 
 
 @dataclass

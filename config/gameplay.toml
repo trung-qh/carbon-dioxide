@@ -1,0 +1,61 @@
+# Gameplay, leap, and player animation settings.
+# Press F5 in-game to hot-reload changes immediately.
+
+[player]
+# Walking speed in world units per second.
+# Higher moves faster; 0 stops walking. Min: 0.0 (recommended: 50.0 to 500.0).
+move_speed = 140.0
+
+# How close to the click point the player stops, in world units.
+# Higher stops farther away; too close to 0 can jitter. Min: 0.1 (recommended: 0.5 to 10.0).
+stop_distance = 2.0
+
+[leap]
+# Longest distance a single leap can cover, in world units.
+# Higher jumps farther across the screen. Min: 1.0 (recommended: 50.0 to 600.0).
+max_distance = 240.0
+
+# Airtime for a full-distance leap in seconds.
+# Shorter leaps scale airtime by sqrt(distance) so gravity stays consistent. Hard min: 0.000001 (recommended: 0.15 to 1.2).
+duration = 0.70
+
+# Peak height for a full-distance leap, in world units above ground.
+# Shorter leaps scale height down proportionally; 0 makes a flat dash. Min: 0.0 (recommended: 10.0 to 200.0).
+max_height = 140.0
+
+# Seconds spent squashing down and fading the dust ring after landing.
+# Higher lingers longer; 0 turns off squash and dust. Min: 0.0 (recommended: 0.0 to 0.6).
+landing_squash_duration = 0.20
+
+[animation]
+# Speed of the player's body bob cycle while moving (radians per second).
+# Higher bobs faster; 0 pauses the phase. Min: 0.0 (recommended: 0.5 to 10.0).
+bob_rate = 2.5
+
+# Speed of leg and arm cycling while walking (radians per second).
+# Higher cycles faster; 0 freezes the stride. Min: 0.0 (recommended: 4.0 to 24.0).
+run_cycle_rate = 12.0
+
+# How far each leg swings forward and back, in world units.
+# Higher takes wider steps; 0 keeps feet under hips. Min: 0.0 (recommended: 1.0 to 14.0).
+stride_length = 6.0
+
+# How high each foot lifts off the ground per step, in world units.
+# Higher looks more energetic; 0 shuffles flat. Min: 0.0 (recommended: 0.0 to 10.0).
+lift_height = 3.6
+
+# Vertical body bounce while walking, in world units.
+# Higher bounces more; 0 keeps the torso level. Min: 0.0 (recommended: 0.0 to 8.0).
+walk_bob_height = 2.8
+
+# Speed of gentle breathing while standing still (radians per second).
+# Higher breathes faster; 0 freezes breathing. Min: 0.0 (recommended: 0.5 to 8.0).
+idle_breath_rate = 2.8
+
+# Height of the idle breathing motion, in world units.
+# Higher moves the body more; 0 stays completely still. Min: 0.0 (recommended: 0.0 to 3.0).
+idle_breath_amp = 0.9
+
+# Visual size multiplier for the player, shadow, and landing dust.
+# Higher draws larger; 1.0 is default size. Min: 0.1 (recommended: 0.5 to 3.0).
+hero_scale = 1.0

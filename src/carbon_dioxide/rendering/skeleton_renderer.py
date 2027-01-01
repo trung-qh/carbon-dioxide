@@ -7,6 +7,7 @@ import esper
 import pygame
 
 from ..core.camera import Camera
+from ..core.config import AnimationConfig, GameplayConfig
 from ..domain.catalogs.player import (
     BASE_HAIR_MESH,
     BASE_HEAD_MESH,
@@ -15,18 +16,19 @@ from ..domain.catalogs.player import (
 )
 from ..domain.meshes import Color, Point2D
 from ..ecs.components import BaseBody, Transform
-from ..ecs.systems.movement import LANDING_SQUASH_DURATION
 from .pipeline import RenderPipeline
 
-# Ground shadow and landing dust tuning
+# Ground shadow and landing dust colors and sizing
 BASE_SHADOW_RADIUS_X = 12.0
 BASE_SHADOW_RADIUS_Y = 5.5
 SHADOW_HEIGHT_FALLOFF = 120.0
+SHADOW_OFFSET_X = 3.0
+SHADOW_OFFSET_Y = 1.5
 SHADOW_COLOR: Color = (8, 12, 10)
 DUST_COLOR: Color = (190, 205, 195)
 DUST_MAX_RADIUS = 24.0
 
-# Logical-unit skeleton proportions (multiplied by camera.zoom at render time)
+# Logical-unit skeleton proportions (multiplied by camera.zoom * hero_scale)
 HIP_HEIGHT = 12.0
 HIP_HALF_WIDTH = 3.2
 TORSO_OFFSET_Y = 5.5
@@ -40,12 +42,13 @@ FOOT_RADIUS = 2.1
 
 # Directional facing cues
 BACK_FACING_THRESHOLD = -0.35
+FRONT_VIEW_THRESHOLD = 0.55
 EYE_COLOR: Color = (38, 28, 24)
 
 
 @dataclass(frozen=True)
 class _PlayerSockets:
-    """Screen-space attachment sockets for the player's body meshes and limbs."""
+    """Screen-space attachment points for body meshes and limbs."""
 
     hip_center: Point2D
     torso_center: Point2D
@@ -59,7 +62,7 @@ class _PlayerSockets:
 
 @dataclass(frozen=True)
 class _LimbPose:
-    """Screen-space joint targets for the player's arms and legs."""
+    """Screen-space joint positions for the player's arms and legs."""
 
     back_knee: Point2D
     back_foot: Point2D
@@ -70,14 +73,30 @@ class _LimbPose:
     front_hand: Point2D
 
 
-def render_base_players(pipeline: RenderPipeline, camera: Camera) -> None:
-    """Queue ground decals and Y-sorted draw callbacks for all base player entities."""
+def render_base_players(
+    pipeline: RenderPipeline,
+    camera: Camera,
+    gameplay_config: GameplayConfig,
+) -> None:
+    """Queue ground decals and Y-sorted draw calls for all base players."""
     for _entity_id, (transform, body) in esper.get_components(Transform, BaseBody):
-        _submit_ground_decals(pipeline, camera, transform)
+        _submit_ground_decals(
+            pipeline,
+            camera,
+            transform,
+            gameplay_config,
+        )
 
         pipeline.submit(
             sort_y=transform.y,
-            draw_fn=lambda screen, t=transform, b=body: _draw_player(screen, pipeline, camera, t, b),
+            draw_fn=lambda screen, t=transform, b=body: _draw_player(
+                screen,
+                pipeline,
+                camera,
+                t,
+                b,
+                gameplay_config,
+            ),
         )
 
 
@@ -85,17 +104,26 @@ def _submit_ground_decals(
     pipeline: RenderPipeline,
     camera: Camera,
     transform: Transform,
+    gameplay_config: GameplayConfig,
 ) -> None:
-    """Queue the player's contact shadow and optional landing dust ring."""
+    """Queue the player's ground shadow and any active landing dust ring."""
+    squash_duration = gameplay_config.leap.landing_squash_duration
+    scale = camera.zoom * gameplay_config.animation.hero_scale
 
     def draw_decal(screen: pygame.Surface) -> None:
         ground_x, ground_y = camera.world_to_screen(transform.x, transform.y, 0.0)
-        zoom = camera.zoom
 
-        _draw_shadow(screen, ground_x, ground_y, transform.z, zoom)
+        _draw_shadow(screen, ground_x, ground_y, transform.z, scale)
 
-        if transform.landing_timer > 0.0:
-            _draw_landing_dust(screen, ground_x, ground_y, transform.landing_timer, zoom)
+        if transform.landing_timer > 0.0 and squash_duration > 0.0:
+            _draw_landing_dust(
+                screen,
+                ground_x,
+                ground_y,
+                transform.landing_timer,
+                squash_duration,
+                scale,
+            )
 
     pipeline.submit_decal(draw_decal)
 
@@ -105,20 +133,24 @@ def _draw_shadow(
     ground_x: float,
     ground_y: float,
     elevation_z: float,
-    zoom: float,
+    scale: float,
 ) -> None:
-    """Draw a ground shadow ellipse that shrinks and fades with jump elevation."""
+    """Draw a shadow ellipse under the player that shrinks while airborne."""
     height_ratio = min(0.55, elevation_z / SHADOW_HEIGHT_FALLOFF)
-    scale = 1.0 - height_ratio
+    shadow_scale = 1.0 - height_ratio
     alpha = int(115 * (1.0 - height_ratio * 0.85))
 
-    radius_x = max(2, int(BASE_SHADOW_RADIUS_X * zoom * scale))
-    radius_y = max(1, int(BASE_SHADOW_RADIUS_Y * zoom * scale))
+    radius_x = max(2, int(BASE_SHADOW_RADIUS_X * scale * shadow_scale))
+    radius_y = max(1, int(BASE_SHADOW_RADIUS_Y * scale * shadow_scale))
+
+    # Push the contact shadow down-right, away from the top-left light source.
+    offset_x = SHADOW_OFFSET_X * scale
+    offset_y = SHADOW_OFFSET_Y * scale
 
     surface = pygame.Surface((radius_x * 2, radius_y * 2), pygame.SRCALPHA)
     pygame.draw.ellipse(surface, (*SHADOW_COLOR, alpha), surface.get_rect())
 
-    screen.blit(surface, (ground_x - radius_x, ground_y - radius_y))
+    screen.blit(surface, (ground_x - radius_x + offset_x, ground_y - radius_y + offset_y))
 
 
 def _draw_landing_dust(
@@ -126,15 +158,16 @@ def _draw_landing_dust(
     ground_x: float,
     ground_y: float,
     landing_timer: float,
-    zoom: float,
+    squash_duration: float,
+    scale: float,
 ) -> None:
-    """Draw an expanding translucent dust ring right after a leap touchdown."""
-    progress = 1.0 - min(1.0, landing_timer / LANDING_SQUASH_DURATION)
-    radius_x = max(4, int((BASE_SHADOW_RADIUS_X + DUST_MAX_RADIUS * progress) * zoom))
-    radius_y = max(2, int((BASE_SHADOW_RADIUS_Y + DUST_MAX_RADIUS * 0.45 * progress) * zoom))
+    """Draw an expanding dust ring right after landing from a leap."""
+    progress = 1.0 - min(1.0, landing_timer / squash_duration)
+    radius_x = max(4, int((BASE_SHADOW_RADIUS_X + DUST_MAX_RADIUS * progress) * scale))
+    radius_y = max(2, int((BASE_SHADOW_RADIUS_Y + DUST_MAX_RADIUS * 0.45 * progress) * scale))
 
     alpha = int(140 * (1.0 - progress))
-    stroke = max(1, int(2.0 * zoom * (1.0 - progress * 0.5)))
+    stroke = max(1, int(2.0 * scale * (1.0 - progress * 0.5)))
 
     surface = pygame.Surface((radius_x * 2 + 4, radius_y * 2 + 4), pygame.SRCALPHA)
     rect = surface.get_rect().inflate(-4, -4)
@@ -149,23 +182,31 @@ def _draw_player(
     camera: Camera,
     transform: Transform,
     body: BaseBody,
+    gameplay_config: GameplayConfig,
 ) -> None:
     """Render the unarmored base player turned toward `transform.facing_angle`."""
-    zoom = camera.zoom
+    anim = gameplay_config.animation
+    scale = camera.zoom * anim.hero_scale
+
     facing_x = math.cos(transform.facing_angle)
     facing_y = math.sin(transform.facing_angle)
     facing_sign = 1.0 if facing_x >= 0.0 else -1.0
     flip_x = facing_x < 0.0
     facing_away = facing_y < BACK_FACING_THRESHOLD
+    front_view = facing_y > FRONT_VIEW_THRESHOLD and abs(facing_x) < FRONT_VIEW_THRESHOLD
     airborne = transform.z > 0.5
 
-    squash = _compute_landing_squash(transform.landing_timer)
-    body_offset_y = _compute_body_offset_y(transform, airborne, squash)
+    squash = _compute_landing_squash(
+        transform.landing_timer,
+        gameplay_config.leap.landing_squash_duration,
+    )
+    body_offset_y = _compute_body_offset_y(transform, anim, airborne, squash)
 
     base_x, ground_y = camera.world_to_screen(transform.x, transform.y, transform.z)
-    sockets = _compute_sockets(base_x, ground_y, body_offset_y, facing_sign, zoom)
+    sockets = _compute_sockets(base_x, ground_y, body_offset_y, facing_sign, scale)
     pose = _compute_pose(
         transform,
+        anim,
         sockets,
         ground_y,
         airborne,
@@ -173,28 +214,37 @@ def _draw_player(
         facing_x,
         facing_y,
         facing_sign,
-        zoom,
+        scale,
     )
 
-    limb_width = max(1, int(LIMB_THICKNESS * zoom))
-    hand_radius = max(1, int(HAND_RADIUS * zoom))
-    foot_radius = max(1, int(FOOT_RADIUS * zoom))
+    limb_width = max(1, int(LIMB_THICKNESS * scale))
+    hand_radius = max(1, int(HAND_RADIUS * scale))
+    foot_radius = max(1, int(FOOT_RADIUS * scale))
 
-    # Draw back-to-front in painter's order so near limbs overlap the torso cleanly.
-    _draw_arm(
-        screen,
-        sockets.back_shoulder,
-        pose.back_hand,
-        body.skin["shade"],
-        limb_width,
-        hand_radius,
-    )
+    # Top-left light rule: limbs on screen-left stay lit; limbs on screen-right are shaded.
+    left_limb_color = body.skin["base"]
+    right_limb_color = body.skin["shade"]
+    back_is_left = sockets.back_hip[0] < sockets.hip_center[0]
+    back_limb_color = left_limb_color if back_is_left else right_limb_color
+    front_limb_color = right_limb_color if back_is_left else left_limb_color
+
+    # Draw back-to-front so closer limbs naturally overlap the torso.
+    if not front_view:
+        _draw_arm(
+            screen,
+            sockets.back_shoulder,
+            pose.back_hand,
+            back_limb_color,
+            limb_width,
+            hand_radius,
+        )
+
     _draw_leg(
         screen,
         sockets.back_hip,
         pose.back_knee,
         pose.back_foot,
-        body.skin["shade"],
+        back_limb_color,
         limb_width,
         foot_radius,
     )
@@ -203,35 +253,63 @@ def _draw_player(
         sockets.front_hip,
         pose.front_knee,
         pose.front_foot,
-        body.skin["base"],
+        front_limb_color,
         limb_width,
         foot_radius,
     )
 
+    # Symmetric body meshes keep authored top-left lighting without flipping.
     pipeline.blit_mesh(
-        screen, BASE_PELVIS_MESH, body.cloth, *sockets.hip_center, zoom, flip_x=flip_x
+        screen,
+        BASE_PELVIS_MESH,
+        body.cloth,
+        *sockets.hip_center,
+        scale,
     )
     pipeline.blit_mesh(
-        screen, BASE_TORSO_MESH, body.skin, *sockets.torso_center, zoom, flip_x=flip_x
+        screen,
+        BASE_TORSO_MESH,
+        body.skin,
+        *sockets.torso_center,
+        scale,
     )
     pipeline.blit_mesh(
-        screen, BASE_HEAD_MESH, body.skin, *sockets.head_center, zoom, flip_x=flip_x
+        screen,
+        BASE_HEAD_MESH,
+        body.skin,
+        *sockets.head_center,
+        scale,
     )
 
     if facing_away:
-        _draw_back_hair(screen, sockets.head_center, body.hair, zoom)
+        _draw_back_hair(screen, sockets.head_center, body.hair, scale)
     else:
-        _draw_eyes(screen, sockets.head_center, facing_x, facing_y, zoom)
+        _draw_eyes(screen, sockets.head_center, facing_x, facing_y, scale)
 
     pipeline.blit_mesh(
-        screen, BASE_HAIR_MESH, body.hair, *sockets.head_center, zoom, flip_x=flip_x
+        screen,
+        BASE_HAIR_MESH,
+        body.hair,
+        *sockets.head_center,
+        scale,
+        flip_x=flip_x,
     )
+
+    if front_view:
+        _draw_arm(
+            screen,
+            sockets.back_shoulder,
+            pose.back_hand,
+            back_limb_color,
+            limb_width,
+            hand_radius,
+        )
 
     _draw_arm(
         screen,
         sockets.front_shoulder,
         pose.front_hand,
-        body.skin["base"],
+        front_limb_color,
         limb_width,
         hand_radius,
     )
@@ -242,14 +320,14 @@ def _draw_eyes(
     head_center: Point2D,
     facing_x: float,
     facing_y: float,
-    zoom: float,
+    scale: float,
 ) -> None:
-    """Draw minimal directional eye dots shifted toward the player's facing vector."""
-    shift_x = facing_x * 1.9 * zoom
-    shift_y = facing_y * 0.7 * zoom
-    eye_spacing = 1.6 * zoom
-    eye_y = head_center[1] - 4.2 * zoom + shift_y
-    eye_radius = max(1, int(0.85 * zoom))
+    """Draw two small eye dots shifted toward the player's facing direction."""
+    shift_x = facing_x * 1.9 * scale
+    shift_y = facing_y * 0.7 * scale
+    eye_spacing = 1.6 * scale
+    eye_y = head_center[1] - 4.2 * scale + shift_y
+    eye_radius = max(1, int(0.85 * scale))
 
     left_eye = (int(head_center[0] + shift_x - eye_spacing), int(eye_y))
     right_eye = (int(head_center[0] + shift_x + eye_spacing), int(eye_y))
@@ -262,35 +340,49 @@ def _draw_back_hair(
     screen: pygame.Surface,
     head_center: Point2D,
     hair_palette: dict[str, Color],
-    zoom: float,
+    scale: float,
 ) -> None:
-    """Draw fuller back-of-head hair coverage when the player walks away from camera."""
-    half_width = 5.0 * zoom
-    top_y = head_center[1] - 8.2 * zoom
-    nape_y = head_center[1] - 1.2 * zoom
+    """Draw shaded back-of-head hair following the top-left light when walking away."""
+    center_x = head_center[0]
+    half_width = 5.0 * scale
+    top_y = head_center[1] - 8.2 * scale
+    nape_y = head_center[1] - 1.2 * scale
 
-    polygon = [
-        (head_center[0] - half_width, top_y),
-        (head_center[0] + half_width, top_y),
-        (head_center[0] + half_width * 0.78, nape_y),
-        (head_center[0] - half_width * 0.78, nape_y),
+    left_half = [
+        (center_x - half_width, top_y),
+        (center_x, top_y),
+        (center_x, nape_y),
+        (center_x - half_width * 0.78, nape_y),
     ]
-    pygame.draw.polygon(screen, hair_palette["base"], polygon)
+    right_half = [
+        (center_x, top_y),
+        (center_x + half_width, top_y),
+        (center_x + half_width * 0.78, nape_y),
+        (center_x, nape_y),
+    ]
+
+    pygame.draw.polygon(screen, hair_palette["base"], left_half)
+    pygame.draw.polygon(screen, hair_palette["shade"], right_half)
 
 
-def _compute_landing_squash(landing_timer: float) -> float:
-    """Return the downward squash offset (in logical units) after landing."""
-    if landing_timer <= 0.0:
+def _compute_landing_squash(landing_timer: float, squash_duration: float) -> float:
+    """Return the downward body squash offset right after landing."""
+    if landing_timer <= 0.0 or squash_duration <= 0.0:
         return 0.0
 
-    return (landing_timer / LANDING_SQUASH_DURATION) * 3.5
+    return (landing_timer / squash_duration) * 3.5
 
 
-def _compute_body_offset_y(transform: Transform, airborne: bool, squash: float) -> float:
-    """Combine idle breathing, walk bounce, and landing squash into one vertical offset."""
-    idle_bob = math.sin(transform.bob_phase) * 0.9 if not transform.is_moving else 0.0
+def _compute_body_offset_y(
+    transform: Transform,
+    anim: AnimationConfig,
+    airborne: bool,
+    squash: float,
+) -> float:
+    """Combine idle breathing, walking bounce, and landing squash."""
+    idle_bob = math.sin(transform.bob_phase) * anim.idle_breath_amp if not transform.is_moving else 0.0
     run_bounce = (
-        -abs(math.sin(transform.run_phase)) * 2.8
+        -abs(math.sin(transform.run_phase)) * anim.walk_bob_height
         if (transform.is_moving and not airborne)
         else 0.0
     )
@@ -303,23 +395,23 @@ def _compute_sockets(
     ground_y: float,
     body_offset_y: float,
     facing_sign: float,
-    zoom: float,
+    scale: float,
 ) -> _PlayerSockets:
-    """Calculate screen-space socket positions for the pelvis, torso, head, and joints."""
-    hip_center = (base_x, ground_y - (HIP_HEIGHT - body_offset_y) * zoom)
-    torso_center = (base_x, hip_center[1] - TORSO_OFFSET_Y * zoom)
-    head_center = (base_x, torso_center[1] - HEAD_OFFSET_Y * zoom)
+    """Calculate screen positions for pelvis, torso, head, and limb joints."""
+    hip_center = (base_x, ground_y - (HIP_HEIGHT - body_offset_y) * scale)
+    torso_center = (base_x, hip_center[1] - TORSO_OFFSET_Y * scale)
+    head_center = (base_x, torso_center[1] - HEAD_OFFSET_Y * scale)
 
-    hip_span = HIP_HALF_WIDTH * facing_sign * zoom
-    shoulder_span = SHOULDER_HALF_WIDTH * facing_sign * zoom
-    shoulder_y = torso_center[1] - SHOULDER_OFFSET_Y * zoom
+    hip_span = HIP_HALF_WIDTH * facing_sign * scale
+    shoulder_span = SHOULDER_HALF_WIDTH * facing_sign * scale
+    shoulder_y = torso_center[1] - SHOULDER_OFFSET_Y * scale
 
     return _PlayerSockets(
         hip_center=hip_center,
         torso_center=torso_center,
         head_center=head_center,
-        back_hip=(hip_center[0] - hip_span, hip_center[1] + 1.5 * zoom),
-        front_hip=(hip_center[0] + hip_span, hip_center[1] + 1.5 * zoom),
+        back_hip=(hip_center[0] - hip_span, hip_center[1] + 1.5 * scale),
+        front_hip=(hip_center[0] + hip_span, hip_center[1] + 1.5 * scale),
         back_shoulder=(torso_center[0] - shoulder_span, shoulder_y),
         front_shoulder=(torso_center[0] + shoulder_span, shoulder_y),
     )
@@ -327,6 +419,7 @@ def _compute_sockets(
 
 def _compute_pose(
     transform: Transform,
+    anim: AnimationConfig,
     sockets: _PlayerSockets,
     ground_y: float,
     airborne: bool,
@@ -334,30 +427,38 @@ def _compute_pose(
     facing_x: float,
     facing_y: float,
     facing_sign: float,
-    zoom: float,
+    scale: float,
 ) -> _LimbPose:
-    """Select airborne tuck, walk stride, or relaxed idle limb kinematics."""
+    """Choose airborne tuck, walking stride, or relaxed idle limb positions."""
     if airborne:
-        return _airborne_pose(sockets, facing_sign, zoom)
+        return _airborne_pose(sockets, facing_sign, scale)
 
     if transform.is_moving:
-        return _walk_pose(sockets, transform.run_phase, facing_x, facing_y, facing_sign, zoom)
+        return _walk_pose(
+            sockets,
+            anim,
+            transform.run_phase,
+            facing_x,
+            facing_y,
+            facing_sign,
+            scale,
+        )
 
-    return _idle_pose(sockets, ground_y, transform.bob_phase, squash, facing_sign, zoom)
+    return _idle_pose(sockets, ground_y, transform.bob_phase, squash, facing_sign, scale)
 
 
-def _airborne_pose(sockets: _PlayerSockets, facing_sign: float, zoom: float) -> _LimbPose:
-    """Compute tucked knees and raised arms for mid-air leaps."""
-    back_knee, back_foot = _tucked_leg(sockets.back_hip, facing_sign, zoom, is_back=True)
-    front_knee, front_foot = _tucked_leg(sockets.front_hip, facing_sign, zoom, is_back=False)
+def _airborne_pose(sockets: _PlayerSockets, facing_sign: float, scale: float) -> _LimbPose:
+    """Compute tucked legs and raised arms for mid-air leaps."""
+    back_knee, back_foot = _tucked_leg(sockets.back_hip, facing_sign, scale, is_back=True)
+    front_knee, front_foot = _tucked_leg(sockets.front_hip, facing_sign, scale, is_back=False)
 
     back_hand = (
-        sockets.back_shoulder[0] - 4.5 * facing_sign * zoom,
-        sockets.back_shoulder[1] + 3.0 * zoom,
+        sockets.back_shoulder[0] - 4.5 * facing_sign * scale,
+        sockets.back_shoulder[1] + 3.0 * scale,
     )
     front_hand = (
-        sockets.front_shoulder[0] + 5.0 * facing_sign * zoom,
-        sockets.front_shoulder[1] + 2.0 * zoom,
+        sockets.front_shoulder[0] + 5.0 * facing_sign * scale,
+        sockets.front_shoulder[1] + 2.0 * scale,
     )
 
     return _LimbPose(back_knee, back_foot, front_knee, front_foot, back_hand, front_hand)
@@ -365,36 +466,58 @@ def _airborne_pose(sockets: _PlayerSockets, facing_sign: float, zoom: float) -> 
 
 def _walk_pose(
     sockets: _PlayerSockets,
+    anim: AnimationConfig,
     run_phase: float,
     facing_x: float,
     facing_y: float,
     facing_sign: float,
-    zoom: float,
+    scale: float,
 ) -> _LimbPose:
-    """Compute directional leg stride and counter-swinging arm positions."""
+    """Compute walking leg strides and counter-swinging arms from AnimationConfig."""
     stride = math.sin(run_phase)
     front_lift = max(0.0, math.cos(run_phase))
     back_lift = max(0.0, -math.cos(run_phase))
 
-    # Project horizontal stride along heading so vertical walking reads naturally.
-    lateral_scale = max(0.25, abs(facing_x))
-    vertical_stride = abs(facing_y) * 1.4
+    # Blend smoothly from wide side-view stride to straight front/back stepping.
+    lateral_scale = abs(facing_x)
+    vertical_stride = abs(facing_y) * 2.1
+    arm_swing = anim.stride_length * 0.87
 
     back_knee, back_foot = _stride_leg(
-        sockets.back_hip, -stride, back_lift, facing_sign, lateral_scale, vertical_stride, zoom
+        sockets.back_hip,
+        anim,
+        -stride,
+        back_lift,
+        facing_sign,
+        lateral_scale,
+        vertical_stride,
+        scale,
     )
     front_knee, front_foot = _stride_leg(
-        sockets.front_hip, stride, front_lift, facing_sign, lateral_scale, vertical_stride, zoom
+        sockets.front_hip,
+        anim,
+        stride,
+        front_lift,
+        facing_sign,
+        lateral_scale,
+        vertical_stride,
+        scale,
     )
 
-    arm_drop = (8.0 - abs(stride) * 1.8) * zoom
+    # Keep arms slightly outside the torso in front/back view so they don't cross inward.
+    outward_clearance = (1.0 - lateral_scale) * 1.6
+    arm_drop = (8.2 - abs(stride) * 1.2 * lateral_scale) * scale
+    arm_vertical_swing = abs(facing_y) * 2.2
+
     back_hand = (
-        sockets.back_shoulder[0] + (stride * 5.2 * lateral_scale - 1.0) * facing_sign * zoom,
-        sockets.back_shoulder[1] + arm_drop - stride * vertical_stride * zoom,
+        sockets.back_shoulder[0]
+        + (stride * arm_swing * lateral_scale - outward_clearance) * facing_sign * scale,
+        sockets.back_shoulder[1] + arm_drop - stride * arm_vertical_swing * scale,
     )
     front_hand = (
-        sockets.front_shoulder[0] + (-stride * 5.2 * lateral_scale + 1.0) * facing_sign * zoom,
-        sockets.front_shoulder[1] + arm_drop + stride * vertical_stride * zoom,
+        sockets.front_shoulder[0]
+        + (-stride * arm_swing * lateral_scale + outward_clearance) * facing_sign * scale,
+        sockets.front_shoulder[1] + arm_drop + stride * arm_vertical_swing * scale,
     )
 
     return _LimbPose(back_knee, back_foot, front_knee, front_foot, back_hand, front_hand)
@@ -406,36 +529,36 @@ def _idle_pose(
     bob_phase: float,
     squash: float,
     facing_sign: float,
-    zoom: float,
+    scale: float,
 ) -> _LimbPose:
-    """Compute planted feet (widened briefly during landing squash) and relaxed arms."""
+    """Compute planted feet (widened slightly on landing) and relaxed arms."""
     stance_spread = squash * 0.6
-    arm_sway = math.sin(bob_phase) * 0.8 * zoom
+    arm_sway = math.sin(bob_phase) * 0.8 * scale
 
     back_knee = (
-        sockets.back_hip[0] - stance_spread * 0.5 * zoom,
-        sockets.back_hip[1] + 5.8 * zoom,
+        sockets.back_hip[0] - stance_spread * 0.5 * scale,
+        sockets.back_hip[1] + 5.8 * scale,
     )
     back_foot = (
-        sockets.back_hip[0] - (0.8 + stance_spread) * facing_sign * zoom,
+        sockets.back_hip[0] - (0.8 + stance_spread) * facing_sign * scale,
         ground_y,
     )
     front_knee = (
-        sockets.front_hip[0] + stance_spread * 0.5 * zoom,
-        sockets.front_hip[1] + 5.8 * zoom,
+        sockets.front_hip[0] + stance_spread * 0.5 * scale,
+        sockets.front_hip[1] + 5.8 * scale,
     )
     front_foot = (
-        sockets.front_hip[0] + (0.8 + stance_spread) * facing_sign * zoom,
+        sockets.front_hip[0] + (0.8 + stance_spread) * facing_sign * scale,
         ground_y,
     )
 
     back_hand = (
-        sockets.back_shoulder[0] - 1.4 * facing_sign * zoom,
-        sockets.back_shoulder[1] + 8.8 * zoom + arm_sway,
+        sockets.back_shoulder[0] - 1.4 * facing_sign * scale,
+        sockets.back_shoulder[1] + 8.8 * scale + arm_sway,
     )
     front_hand = (
-        sockets.front_shoulder[0] + 1.4 * facing_sign * zoom,
-        sockets.front_shoulder[1] + 8.8 * zoom + arm_sway,
+        sockets.front_shoulder[0] + 1.4 * facing_sign * scale,
+        sockets.front_shoulder[1] + 8.8 * scale + arm_sway,
     )
 
     return _LimbPose(back_knee, back_foot, front_knee, front_foot, back_hand, front_hand)
@@ -443,21 +566,30 @@ def _idle_pose(
 
 def _stride_leg(
     hip: Point2D,
+    anim: AnimationConfig,
     swing: float,
     lift: float,
     facing_sign: float,
     lateral_scale: float,
     vertical_stride: float,
-    zoom: float,
+    scale: float,
 ) -> tuple[Point2D, Point2D]:
-    """Compute knee and foot screen positions during a directional walk stride."""
+    """Compute knee and foot screen positions during one walking stride."""
+    knee_swing = anim.stride_length * 0.57
+    knee_lift = anim.lift_height * 0.5
+
+    # Only bow knees forward in side view; keep them aligned in front/back view.
+    knee_forward = (swing * knee_swing + 1.2 * lift) * lateral_scale
+    knee_y_offset = 5.2 - lift * knee_lift
+    foot_y_offset = 10.5 - lift * anim.lift_height + swing * vertical_stride
+
     knee = (
-        hip[0] + (swing * 3.4 * lateral_scale + 1.2 * lift) * facing_sign * zoom,
-        hip[1] + (5.2 - lift * 1.8) * zoom,
+        hip[0] + knee_forward * facing_sign * scale,
+        hip[1] + knee_y_offset * scale,
     )
     foot = (
-        hip[0] + swing * 6.0 * lateral_scale * facing_sign * zoom,
-        hip[1] + (10.5 - lift * 3.6 + swing * vertical_stride) * zoom,
+        hip[0] + swing * anim.stride_length * lateral_scale * facing_sign * scale,
+        hip[1] + foot_y_offset * scale,
     )
 
     return knee, foot
@@ -466,19 +598,19 @@ def _stride_leg(
 def _tucked_leg(
     hip: Point2D,
     facing_sign: float,
-    zoom: float,
+    scale: float,
     is_back: bool,
 ) -> tuple[Point2D, Point2D]:
-    """Compute knee and foot screen positions for a mid-air jump tuck."""
+    """Compute knee and foot positions tucked upward for a leap."""
     direction_x = -1.0 if is_back else 1.0
 
     knee = (
-        hip[0] + direction_x * 3.2 * facing_sign * zoom,
-        hip[1] + 3.4 * zoom,
+        hip[0] + direction_x * 3.2 * facing_sign * scale,
+        hip[1] + 3.4 * scale,
     )
     foot = (
-        hip[0] + direction_x * 1.4 * facing_sign * zoom,
-        hip[1] + 7.2 * zoom,
+        hip[0] + direction_x * 1.4 * facing_sign * scale,
+        hip[1] + 7.2 * scale,
     )
 
     return knee, foot
@@ -493,7 +625,7 @@ def _draw_leg(
     width: int,
     foot_radius: int,
 ) -> None:
-    """Draw a two-segment articulated bare leg with a rounded foot cap."""
+    """Draw a two-segment bare leg with a rounded foot cap."""
     pygame.draw.line(screen, color, hip, knee, width)
     pygame.draw.line(screen, color, knee, foot, width)
     pygame.draw.circle(screen, color, (int(foot[0]), int(foot[1])), foot_radius)

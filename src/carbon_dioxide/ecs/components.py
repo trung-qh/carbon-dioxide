@@ -26,9 +26,9 @@ _DEFAULT_CLOTH: Palette = {
 
 @dataclass
 class Transform:
-    """World-space position, navigation target, and locomotion animation state."""
+    """World-space position, walk target, and animation phase state."""
 
-    # World coordinates (x, y ground plane; z vertical elevation)
+    # World coordinates (x, y ground plane; z height above ground)
     x: float = 0.0
     y: float = 0.0
     z: float = 0.0
@@ -37,11 +37,11 @@ class Transform:
     target_x: float = 0.0
     target_y: float = 0.0
 
-    # Movement parameters
-    speed: float = 190.0
+    # Movement speed (seeded from config) and facing direction in radians
+    speed: float = 0.0
     facing_angle: float = 0.0
 
-    # Procedural animation state
+    # Animation state
     bob_phase: float = 0.0
     run_phase: float = 0.0
     is_moving: bool = False
@@ -50,7 +50,7 @@ class Transform:
 
 @dataclass
 class JumpArc:
-    """Parabolic leap trajectory from a start point to a destination."""
+    """Parabolic leap trajectory from a start point to a landing spot."""
 
     # Ground-plane endpoints
     start_x: float
@@ -58,9 +58,9 @@ class JumpArc:
     end_x: float
     end_y: float
 
-    # Arc timing and peak height
-    duration: float = 0.42
-    max_height: float = 72.0
+    # Arc timing and peak height (seeded from config)
+    duration: float = 0.0
+    max_height: float = 0.0
     timer: float = 0.0
 
 

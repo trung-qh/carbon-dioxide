@@ -1,0 +1,31 @@
+# Camera zoom, follow smoothing, and screen shake settings.
+# Press F5 in-game to hot-reload changes immediately.
+
+[camera]
+# Starting zoom multiplier before mouse-wheel adjustments.
+# Higher zooms closer in. Effective zoom never drops below 0.75 (recommended: 0.75 to 4.0).
+base_zoom = 1.65
+
+# Furthest zoom-out multiplier allowed with the mouse wheel.
+# Lower zooms out farther. Must be <= max_user_zoom (recommended: 0.4 to 1.0).
+min_user_zoom = 0.65
+
+# Closest zoom-in multiplier allowed with the mouse wheel.
+# Higher zooms in closer. Must be >= min_user_zoom (recommended: 1.0 to 4.0).
+max_user_zoom = 2.0
+
+# Zoom amount added or removed per mouse-wheel tick.
+# Higher zooms faster per scroll notch; 0 locks wheel zoom. Min: 0.0 (recommended: 0.02 to 0.5).
+zoom_step = 0.1
+
+# How quickly the camera glides to follow the player.
+# Higher snaps tighter; lower trails more smoothly; 0 keeps camera still. Min: 0.0 (recommended: 1.0 to 20.0).
+smoothness = 7.5
+
+# Default screen-shake duration in seconds when a shake omits a duration.
+# Higher shakes longer; 0 disables default shake. Min: 0.0 (recommended: 0.0 to 1.0).
+shake_default_duration = 0.16
+
+# Default screen-shake strength in world units when a shake omits an intensity.
+# Higher shakes harder; 0 disables shake movement. Min: 0.0 (recommended: 0.0 to 20.0).
+shake_default_intensity = 5.5

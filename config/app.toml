@@ -1,0 +1,24 @@
+# Window and loop settings.
+# Note: Only `fps` updates live when pressing F5; window size, title, and sim_hz require a restart.
+
+[window]
+# Text shown in the window title bar.
+title = "Carbon Dioxide (CO2)"
+
+# Logical window width in pixels (1152 displays as 1440px at 125% desktop scaling).
+# Higher shows more of the world. Min: 1 (recommended: 640 to 3840). Restart required.
+width = 1152
+
+# Logical window height in pixels (720 displays as 900px at 125% desktop scaling).
+# Higher shows more of the world. Min: 1 (recommended: 360 to 2160). Restart required.
+height = 720
+
+[timing]
+# Target screen refreshes per second.
+# Higher looks smoother but uses more CPU. Min: 1 (0 = uncapped; recommended: 30 to 240).
+fps = 60
+
+# Fixed simulation steps per second, separate from render FPS.
+# Higher makes movement/leaps more precise but uses more CPU. Min: 1 (recommended: 30 to 120).
+# Restart required.
+sim_hz = 60
