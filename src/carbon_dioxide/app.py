@@ -12,7 +12,7 @@ from .domain.catalogs.zones import DEFAULT_ZONE, ZoneDef
 from .ecs.components import BaseBody, JumpArc, Transform
 from .ecs.systems.movement import JumpArcProcessor, MovementProcessor, trigger_leap
 from .rendering.pipeline import RenderPipeline
-from .rendering.skeleton_renderer import render_base_heroes
+from .rendering.skeleton_renderer import render_base_players
 
 # Frame timing and input tuning
 MAX_FRAME_DT = 0.05
@@ -37,7 +37,7 @@ class AppContext:
     zone: ZoneDef
 
     # ECS player reference and loop flag
-    hero_eid: int
+    player_eid: int
     running: bool
 
 
@@ -47,7 +47,7 @@ class App:
     context: AppContext
 
     def __init__(self) -> None:
-        """Initialize the display, ECS processors, hero entity, and camera."""
+        """Initialize the display, ECS processors, player entity, and camera."""
         if os.environ.get("WAYLAND_DISPLAY"):
             os.environ.setdefault("SDL_VIDEODRIVER", "wayland")
 
@@ -70,7 +70,7 @@ class App:
         esper.add_processor(MovementProcessor())
         esper.add_processor(JumpArcProcessor())
 
-        hero_eid = esper.create_entity(Transform(), BaseBody())
+        player_eid = esper.create_entity(Transform(), BaseBody())
 
         camera.sync_viewport(*screen.get_size())
         camera.snap_to(0.0, 0.0)
@@ -81,7 +81,7 @@ class App:
             camera=camera,
             pipeline=pipeline,
             zone=zone,
-            hero_eid=hero_eid,
+            player_eid=player_eid,
             running=True,
         )
 
@@ -125,36 +125,36 @@ class App:
             self._command_walk(world_x, world_y)
 
         elif button == RIGHT_MOUSE_BUTTON:
-            trigger_leap(self.context.hero_eid, world_x, world_y)
+            trigger_leap(self.context.player_eid, world_x, world_y)
 
     def _leap_to_cursor(self) -> None:
-        """Trigger a parabolic leap from the hero toward the current mouse cursor."""
+        """Trigger a parabolic leap from the player toward the current mouse cursor."""
         world_x, world_y = self.context.camera.screen_to_world(*pygame.mouse.get_pos())
-        trigger_leap(self.context.hero_eid, world_x, world_y)
+        trigger_leap(self.context.player_eid, world_x, world_y)
 
     def _command_walk(self, world_x: float, world_y: float) -> None:
-        """Update the hero's walk destination when grounded."""
-        hero_eid = self.context.hero_eid
+        """Update the player's walk destination when grounded."""
+        player_eid = self.context.player_eid
 
-        if esper.has_component(hero_eid, JumpArc):
+        if esper.has_component(player_eid, JumpArc):
             return
 
-        transform = esper.component_for_entity(hero_eid, Transform)
+        transform = esper.component_for_entity(player_eid, Transform)
         transform.target_x = world_x
         transform.target_y = world_y
 
     def _update(self, dt: float) -> None:
-        """Advance ECS processors and smooth-follow the hero with the camera."""
+        """Advance ECS processors and smooth-follow the player with the camera."""
         esper.process(dt)
 
-        transform = esper.component_for_entity(self.context.hero_eid, Transform)
+        transform = esper.component_for_entity(self.context.player_eid, Transform)
         self.context.camera.update(transform.x, transform.y, dt)
 
     def _render(self) -> None:
         """Submit visible entities and flush the layered rendering pipeline."""
         context = self.context
 
-        render_base_heroes(context.pipeline, context.camera)
+        render_base_players(context.pipeline, context.camera)
         context.pipeline.flush(context.screen, context.camera, context.zone)
 
         pygame.display.flip()

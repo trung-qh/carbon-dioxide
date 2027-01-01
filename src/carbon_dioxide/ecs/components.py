@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 
 from ..domain.meshes import Palette
 
-# Default three-tone palettes for the unarmored base hero
+# Default three-tone palettes for the unarmored base player
 _DEFAULT_SKIN: Palette = {
     "light": (244, 208, 178),
     "base": (222, 178, 146),
@@ -66,7 +66,7 @@ class JumpArc:
 
 @dataclass
 class BaseBody:
-    """Three-tone flat-shading palettes for the unarmored base hero."""
+    """Three-tone flat-shading palettes for the unarmored base player."""
 
     skin: Palette = field(default_factory=lambda: dict(_DEFAULT_SKIN))
     hair: Palette = field(default_factory=lambda: dict(_DEFAULT_HAIR))

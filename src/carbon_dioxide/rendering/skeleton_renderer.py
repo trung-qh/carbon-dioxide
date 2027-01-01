@@ -1,4 +1,4 @@
-"""Articulated base hero skeleton renderer with cached low-poly Mesh2D attachments."""
+"""Articulated base player skeleton renderer with cached low-poly Mesh2D attachments."""
 
 import math
 from dataclasses import dataclass
@@ -7,7 +7,7 @@ import esper
 import pygame
 
 from ..core.camera import Camera
-from ..domain.catalogs.hero import (
+from ..domain.catalogs.player import (
     BASE_HAIR_MESH,
     BASE_HEAD_MESH,
     BASE_PELVIS_MESH,
@@ -44,8 +44,8 @@ EYE_COLOR: Color = (38, 28, 24)
 
 
 @dataclass(frozen=True)
-class _HeroSockets:
-    """Screen-space attachment sockets for the hero's body meshes and limbs."""
+class _PlayerSockets:
+    """Screen-space attachment sockets for the player's body meshes and limbs."""
 
     hip_center: Point2D
     torso_center: Point2D
@@ -59,7 +59,7 @@ class _HeroSockets:
 
 @dataclass(frozen=True)
 class _LimbPose:
-    """Screen-space joint targets for the hero's arms and legs."""
+    """Screen-space joint targets for the player's arms and legs."""
 
     back_knee: Point2D
     back_foot: Point2D
@@ -70,14 +70,14 @@ class _LimbPose:
     front_hand: Point2D
 
 
-def render_base_heroes(pipeline: RenderPipeline, camera: Camera) -> None:
-    """Queue ground decals and Y-sorted draw callbacks for all base hero entities."""
+def render_base_players(pipeline: RenderPipeline, camera: Camera) -> None:
+    """Queue ground decals and Y-sorted draw callbacks for all base player entities."""
     for _entity_id, (transform, body) in esper.get_components(Transform, BaseBody):
         _submit_ground_decals(pipeline, camera, transform)
 
         pipeline.submit(
             sort_y=transform.y,
-            draw_fn=lambda screen, t=transform, b=body: _draw_hero(screen, pipeline, camera, t, b),
+            draw_fn=lambda screen, t=transform, b=body: _draw_player(screen, pipeline, camera, t, b),
         )
 
 
@@ -86,7 +86,7 @@ def _submit_ground_decals(
     camera: Camera,
     transform: Transform,
 ) -> None:
-    """Queue the hero's contact shadow and optional landing dust ring."""
+    """Queue the player's contact shadow and optional landing dust ring."""
 
     def draw_decal(screen: pygame.Surface) -> None:
         ground_x, ground_y = camera.world_to_screen(transform.x, transform.y, 0.0)
@@ -143,14 +143,14 @@ def _draw_landing_dust(
     screen.blit(surface, (ground_x - radius_x - 2, ground_y - radius_y - 2))
 
 
-def _draw_hero(
+def _draw_player(
     screen: pygame.Surface,
     pipeline: RenderPipeline,
     camera: Camera,
     transform: Transform,
     body: BaseBody,
 ) -> None:
-    """Render the unarmored base hero turned toward `transform.facing_angle`."""
+    """Render the unarmored base player turned toward `transform.facing_angle`."""
     zoom = camera.zoom
     facing_x = math.cos(transform.facing_angle)
     facing_y = math.sin(transform.facing_angle)
@@ -244,7 +244,7 @@ def _draw_eyes(
     facing_y: float,
     zoom: float,
 ) -> None:
-    """Draw minimal directional eye dots shifted toward the hero's facing vector."""
+    """Draw minimal directional eye dots shifted toward the player's facing vector."""
     shift_x = facing_x * 1.9 * zoom
     shift_y = facing_y * 0.7 * zoom
     eye_spacing = 1.6 * zoom
@@ -264,7 +264,7 @@ def _draw_back_hair(
     hair_palette: dict[str, Color],
     zoom: float,
 ) -> None:
-    """Draw fuller back-of-head hair coverage when the hero walks away from camera."""
+    """Draw fuller back-of-head hair coverage when the player walks away from camera."""
     half_width = 5.0 * zoom
     top_y = head_center[1] - 8.2 * zoom
     nape_y = head_center[1] - 1.2 * zoom
@@ -304,7 +304,7 @@ def _compute_sockets(
     body_offset_y: float,
     facing_sign: float,
     zoom: float,
-) -> _HeroSockets:
+) -> _PlayerSockets:
     """Calculate screen-space socket positions for the pelvis, torso, head, and joints."""
     hip_center = (base_x, ground_y - (HIP_HEIGHT - body_offset_y) * zoom)
     torso_center = (base_x, hip_center[1] - TORSO_OFFSET_Y * zoom)
@@ -314,7 +314,7 @@ def _compute_sockets(
     shoulder_span = SHOULDER_HALF_WIDTH * facing_sign * zoom
     shoulder_y = torso_center[1] - SHOULDER_OFFSET_Y * zoom
 
-    return _HeroSockets(
+    return _PlayerSockets(
         hip_center=hip_center,
         torso_center=torso_center,
         head_center=head_center,
@@ -327,7 +327,7 @@ def _compute_sockets(
 
 def _compute_pose(
     transform: Transform,
-    sockets: _HeroSockets,
+    sockets: _PlayerSockets,
     ground_y: float,
     airborne: bool,
     squash: float,
@@ -346,7 +346,7 @@ def _compute_pose(
     return _idle_pose(sockets, ground_y, transform.bob_phase, squash, facing_sign, zoom)
 
 
-def _airborne_pose(sockets: _HeroSockets, facing_sign: float, zoom: float) -> _LimbPose:
+def _airborne_pose(sockets: _PlayerSockets, facing_sign: float, zoom: float) -> _LimbPose:
     """Compute tucked knees and raised arms for mid-air leaps."""
     back_knee, back_foot = _tucked_leg(sockets.back_hip, facing_sign, zoom, is_back=True)
     front_knee, front_foot = _tucked_leg(sockets.front_hip, facing_sign, zoom, is_back=False)
@@ -364,7 +364,7 @@ def _airborne_pose(sockets: _HeroSockets, facing_sign: float, zoom: float) -> _L
 
 
 def _walk_pose(
-    sockets: _HeroSockets,
+    sockets: _PlayerSockets,
     run_phase: float,
     facing_x: float,
     facing_y: float,
@@ -401,7 +401,7 @@ def _walk_pose(
 
 
 def _idle_pose(
-    sockets: _HeroSockets,
+    sockets: _PlayerSockets,
     ground_y: float,
     bob_phase: float,
     squash: float,

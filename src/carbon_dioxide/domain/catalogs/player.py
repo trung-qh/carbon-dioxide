@@ -1,4 +1,4 @@
-"""Three-tone flat-shaded low-poly Mesh2D definitions for the base hero."""
+"""Three-tone flat-shaded low-poly Mesh2D definitions for the base player."""
 
 from ..meshes import Mesh2D, PolyFacet
 
