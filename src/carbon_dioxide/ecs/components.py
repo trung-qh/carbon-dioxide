@@ -1,0 +1,73 @@
+"""Pure ECS component dataclasses for Carbon Dioxide."""
+
+from dataclasses import dataclass, field
+
+from ..domain.meshes import Palette
+
+# Default three-tone palettes for the unarmored base hero
+_DEFAULT_SKIN: Palette = {
+    "light": (244, 208, 178),
+    "base": (222, 178, 146),
+    "shade": (176, 132, 102),
+}
+
+_DEFAULT_HAIR: Palette = {
+    "light": (108, 82, 68),
+    "base": (78, 56, 46),
+    "shade": (48, 34, 28),
+}
+
+_DEFAULT_CLOTH: Palette = {
+    "light": (118, 112, 102),
+    "base": (88, 82, 74),
+    "shade": (58, 54, 48),
+}
+
+
+@dataclass
+class Transform:
+    """World-space position, navigation target, and locomotion animation state."""
+
+    # World coordinates (x, y ground plane; z vertical elevation)
+    x: float = 0.0
+    y: float = 0.0
+    z: float = 0.0
+
+    # Walk destination
+    target_x: float = 0.0
+    target_y: float = 0.0
+
+    # Movement parameters
+    speed: float = 190.0
+    facing_angle: float = 0.0
+
+    # Procedural animation state
+    bob_phase: float = 0.0
+    run_phase: float = 0.0
+    is_moving: bool = False
+    landing_timer: float = 0.0
+
+
+@dataclass
+class JumpArc:
+    """Parabolic leap trajectory from a start point to a destination."""
+
+    # Ground-plane endpoints
+    start_x: float
+    start_y: float
+    end_x: float
+    end_y: float
+
+    # Arc timing and peak height
+    duration: float = 0.42
+    max_height: float = 72.0
+    timer: float = 0.0
+
+
+@dataclass
+class BaseBody:
+    """Three-tone flat-shading palettes for the unarmored base hero."""
+
+    skin: Palette = field(default_factory=lambda: dict(_DEFAULT_SKIN))
+    hair: Palette = field(default_factory=lambda: dict(_DEFAULT_HAIR))
+    cloth: Palette = field(default_factory=lambda: dict(_DEFAULT_CLOTH))

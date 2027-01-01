@@ -5,7 +5,10 @@ description = "Carbon Dioxide (CO2)"
 readme = "README.md"
 authors = [{ name = "trung-qh", email = "trungquochoang@outlook.com" }]
 requires-python = ">=3.15"
-dependencies = ["pygame-ce>=2.5.9"]
+dependencies = [
+    "esper>=3.9",
+    "pygame-ce>=2.5.9",
+]
 
 [project.scripts]
 co2 = "carbon_dioxide.app:main"
