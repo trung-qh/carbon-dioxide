@@ -22,6 +22,10 @@ from .rendering.markers import render_ground_markers
 from .rendering.pipeline import RenderPipeline
 from .rendering.skeleton_renderer import render_base_players
 
+# Player spawn defaults
+PLAYER_COLLIDER_RADIUS = 16.0
+STARTING_EQUIPMENT_ID = "tier_1"
+
 
 @dataclass
 class AppContext:
@@ -86,10 +90,10 @@ class App:
         player_eid = esper.create_entity(
             Transform(speed=config.gameplay.player.move_speed),
             BaseBody(),
-            Collider(radius=16.0),
+            Collider(radius=PLAYER_COLLIDER_RADIUS),
             EquipmentLoadout(
-                weapon=EquippedItem(item_id="tier_1"),
-                armor=EquippedItem(item_id="tier_1"),
+                weapon=EquippedItem(item_id=STARTING_EQUIPMENT_ID),
+                armor=EquippedItem(item_id=STARTING_EQUIPMENT_ID),
             ),
         )
 

@@ -125,9 +125,7 @@ class MovementProcessor(esper.Processor):
         anim = self.config.animation
 
         for eid, transform in esper.get_component(Transform):
-            # Use idle breathing rate when standing still, bob rate otherwise.
-            phase_rate = anim.bob_rate if transform.is_moving else anim.idle_breath_rate
-            transform.bob_phase += dt * phase_rate
+            transform.bob_phase += dt * anim.idle_breath_rate
             transform.landing_timer = max(0.0, transform.landing_timer - dt)
 
             # Leaping entities are controlled solely by JumpArcProcessor.

@@ -26,8 +26,10 @@ TORSO_SOCKET_COLOR: Color = (75, 225, 255)
 HEAD_SOCKET_COLOR: Color = (255, 110, 210)
 
 # Panel styling
-PANEL_BG_RGBA = (18, 24, 22, 215)
+PANEL_BG_RGBA: tuple[int, int, int, int] = (18, 24, 22, 215)
 PANEL_BORDER_COLOR: Color = (58, 76, 68)
+SUBPANEL_BG_COLOR: Color = (28, 36, 33)
+ARROW_BG_COLOR: Color = (48, 62, 56)
 BUTTON_ON_COLOR: Color = (46, 118, 86)
 BUTTON_OFF_COLOR: Color = (62, 54, 54)
 BUTTON_BORDER_COLOR: Color = (96, 116, 106)
@@ -275,10 +277,10 @@ def _draw_debug_pane(
     cursor_y += hint.get_height() + PANEL_PADDING
 
     toggles: list[tuple[str, bool, Callable[[], None]]] = [
-        ("Hitboxes (Red)", debug_state.show_hitboxes, lambda: _flip_flag(debug_state, "show_hitboxes")),
-        ("Move / Leap Vectors", debug_state.show_targets, lambda: _flip_flag(debug_state, "show_targets")),
-        ("Skeleton Sockets", debug_state.show_sockets, lambda: _flip_flag(debug_state, "show_sockets")),
-        ("FPS & Tick Rate", debug_state.show_telemetry, lambda: _flip_flag(debug_state, "show_telemetry")),
+        ("Hitboxes (Red)", debug_state.show_hitboxes, lambda: _toggle_hitboxes(debug_state)),
+        ("Move / Leap Vectors", debug_state.show_targets, lambda: _toggle_targets(debug_state)),
+        ("Skeleton Sockets", debug_state.show_sockets, lambda: _toggle_sockets(debug_state)),
+        ("FPS & Tick Rate", debug_state.show_telemetry, lambda: _toggle_telemetry(debug_state)),
     ]
 
     button_width = pane_rect.width - PANEL_PADDING * 2
@@ -358,7 +360,7 @@ def _draw_equipment_controls(
         pane_rect.width - PANEL_PADDING * 2,
         box_height,
     )
-    pygame.draw.rect(screen, (28, 36, 33), box_rect, border_radius=4)
+    pygame.draw.rect(screen, SUBPANEL_BG_COLOR, box_rect, border_radius=4)
     pygame.draw.rect(screen, PANEL_BORDER_COLOR, box_rect, 1, border_radius=4)
 
     title = fonts.small.render("EQUIPMENT TEST", True, TEXT_MUTED)
@@ -382,8 +384,8 @@ def _draw_equipment_controls(
         "Sword",
         sword_value,
         fonts.body,
-        on_prev=lambda: _cycle_slot(loadout, "weapon", WEAPON_ORDER, -1),
-        on_next=lambda: _cycle_slot(loadout, "weapon", WEAPON_ORDER, 1),
+        on_prev=lambda: _set_weapon(loadout, _next_item_id(loadout.weapon, WEAPON_ORDER, -1)),
+        on_next=lambda: _set_weapon(loadout, _next_item_id(loadout.weapon, WEAPON_ORDER, 1)),
     )
 
     _draw_cycler_row(
@@ -395,8 +397,8 @@ def _draw_equipment_controls(
         "Armor",
         armor_value,
         fonts.body,
-        on_prev=lambda: _cycle_slot(loadout, "armor", ARMOR_ORDER, -1),
-        on_next=lambda: _cycle_slot(loadout, "armor", ARMOR_ORDER, 1),
+        on_prev=lambda: _set_armor(loadout, _next_item_id(loadout.armor, ARMOR_ORDER, -1)),
+        on_next=lambda: _set_armor(loadout, _next_item_id(loadout.armor, ARMOR_ORDER, 1)),
     )
 
 
@@ -419,7 +421,7 @@ def _draw_cycler_row(
     next_rect = pygame.Rect(x + width - arrow_w, y, arrow_w, row_height)
 
     for rect, text in ((prev_rect, "<"), (next_rect, ">")):
-        pygame.draw.rect(screen, (48, 62, 56), rect, border_radius=3)
+        pygame.draw.rect(screen, ARROW_BG_COLOR, rect, border_radius=3)
         pygame.draw.rect(screen, BUTTON_BORDER_COLOR, rect, 1, border_radius=3)
         arrow_surf = font.render(text, True, TEXT_PRIMARY)
         screen.blit(
@@ -453,24 +455,44 @@ def _get_player_loadout() -> EquipmentLoadout | None:
     return None
 
 
-def _cycle_slot(
-    loadout: EquipmentLoadout,
-    slot_attr: str,
+def _next_item_id(
+    current: EquippedItem | None,
     order: tuple[str, ...],
     delta: int,
-) -> None:
-    """Cycle one equipment slot through `None -> order[0] -> ... -> order[-1]`."""
+) -> str | None:
+    """Return the next item ID (or None) stepping by `delta` around `order`."""
     options: list[str | None] = [None, *order]
-    current: EquippedItem | None = getattr(loadout, slot_attr)
     current_id = current.item_id if current is not None else None
-
     index = options.index(current_id) if current_id in options else 0
-    next_id = options[(index + delta) % len(options)]
 
-    setattr(loadout, slot_attr, None if next_id is None else EquippedItem(item_id=next_id))
+    return options[(index + delta) % len(options)]
 
 
-def _flip_flag(debug_state: DebugState, attr_name: str) -> None:
-    """Invert one boolean layer flag on `debug_state`."""
-    current = bool(getattr(debug_state, attr_name))
-    setattr(debug_state, attr_name, not current)
+def _set_weapon(loadout: EquipmentLoadout, item_id: str | None) -> None:
+    """Assign the equipped weapon slot by ID (or unequip when None)."""
+    loadout.weapon = None if item_id is None else EquippedItem(item_id=item_id)
+
+
+def _set_armor(loadout: EquipmentLoadout, item_id: str | None) -> None:
+    """Assign the equipped armor slot by ID (or unequip when None)."""
+    loadout.armor = None if item_id is None else EquippedItem(item_id=item_id)
+
+
+def _toggle_hitboxes(debug_state: DebugState) -> None:
+    """Toggle hitbox ellipse rendering on the debug overlay."""
+    debug_state.show_hitboxes = not debug_state.show_hitboxes
+
+
+def _toggle_targets(debug_state: DebugState) -> None:
+    """Toggle movement target and leap vector rendering on the debug overlay."""
+    debug_state.show_targets = not debug_state.show_targets
+
+
+def _toggle_sockets(debug_state: DebugState) -> None:
+    """Toggle skeleton socket crosshair rendering on the debug overlay."""
+    debug_state.show_sockets = not debug_state.show_sockets
+
+
+def _toggle_telemetry(debug_state: DebugState) -> None:
+    """Toggle top-left telemetry badge rendering on the debug overlay."""
+    debug_state.show_telemetry = not debug_state.show_telemetry

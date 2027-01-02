@@ -57,9 +57,10 @@ class SurfaceCache:
         relight: bool = True,
     ) -> BakedSprite:
         """Return a cached baked sprite for the given mesh, palette, scale, and flip."""
+        effective_relight = flip_x and relight
         quantized_scale = round(scale, SCALE_CACHE_PRECISION)
         palette_key = tuple(sorted(palette.items()))
-        cache_key = (mesh.mesh_id, palette_key, quantized_scale, flip_x, relight)
+        cache_key = (mesh.mesh_id, palette_key, quantized_scale, flip_x, effective_relight)
 
         cached = self._cache.get(cache_key)
         if cached is not None:
@@ -402,9 +403,10 @@ class RenderPipeline:
 
         if scale_y != 1.0:
             height_factor = abs(scale_y)
-            new_h = max(1, int(round(source.get_height() * height_factor)))
+            old_h = source.get_height()
+            new_h = max(1, int(round(old_h * height_factor)))
             source = pygame.transform.smoothscale(source, (source.get_width(), new_h))
-            offset_y *= height_factor
+            offset_y *= new_h / old_h
 
             if scale_y < 0.0:
                 source = pygame.transform.flip(source, False, True)

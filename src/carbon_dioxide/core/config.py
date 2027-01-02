@@ -47,8 +47,7 @@ class LeapConfig:
 class AnimationConfig:
     """Procedural animation rates, amplitudes, and character scale."""
 
-    # Motion cycle speeds
-    bob_rate: float
+    # Motion cycle speed
     run_cycle_rate: float
 
     # Stride and bounce sizes
@@ -121,52 +120,91 @@ def _read_toml(path: Path) -> dict[str, dict[str, object]]:
         return tomllib.load(file_handle)
 
 
+def _parse_int(
+    table: dict[str, object],
+    key: str,
+    section: str,
+    min_value: int | None = None,
+) -> int:
+    """Parse a strict integer TOML field (rejecting bool) with optional min bound."""
+    raw = table[key]
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise ValueError(f"Expected integer for {section}.{key}, got {type(raw).__name__}")
+
+    if min_value is not None and raw < min_value:
+        raise ValueError(f"Expected {section}.{key} >= {min_value}, got {raw}")
+
+    return raw
+
+
+def _parse_float(
+    table: dict[str, object],
+    key: str,
+    section: str,
+    min_value: float | None = None,
+) -> float:
+    """Parse a strict numeric TOML field (rejecting bool) with optional min bound."""
+    raw = table[key]
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise ValueError(f"Expected number for {section}.{key}, got {type(raw).__name__}")
+
+    value = float(raw)
+    if min_value is not None and value < min_value:
+        raise ValueError(f"Expected {section}.{key} >= {min_value}, got {value}")
+
+    return value
+
+
 def _parse_window(data: dict[str, dict[str, object]]) -> WindowConfig:
-    """Build a typed WindowConfig from `app.toml`."""
+    """Build a validated WindowConfig from `app.toml`."""
     window_raw = data["window"]
 
     return WindowConfig(
         title=str(window_raw["title"]),
-        width=int(window_raw["width"]),
-        height=int(window_raw["height"]),
+        width=_parse_int(window_raw, "width", "window", min_value=1),
+        height=_parse_int(window_raw, "height", "window", min_value=1),
     )
 
 
 def _parse_timing(data: dict[str, dict[str, object]]) -> TimingConfig:
-    """Build a typed TimingConfig from `app.toml`."""
+    """Build a validated TimingConfig from `app.toml`."""
     timing_raw = data["timing"]
 
     return TimingConfig(
-        fps=int(timing_raw["fps"]),
-        sim_hz=int(timing_raw["sim_hz"]),
+        fps=_parse_int(timing_raw, "fps", "timing", min_value=1),
+        sim_hz=_parse_int(timing_raw, "sim_hz", "timing", min_value=1),
     )
 
 
 def _parse_gameplay(data: dict[str, dict[str, object]]) -> GameplayConfig:
-    """Build a typed GameplayConfig from raw `gameplay.toml` tables."""
+    """Build a validated GameplayConfig from raw `gameplay.toml` tables."""
     player_raw = data["player"]
     leap_raw = data["leap"]
     anim_raw = data["animation"]
 
     player = PlayerConfig(
-        move_speed=float(player_raw["move_speed"]),
-        stop_distance=float(player_raw["stop_distance"]),
+        move_speed=_parse_float(player_raw, "move_speed", "player", min_value=0.0),
+        stop_distance=_parse_float(player_raw, "stop_distance", "player", min_value=0.1),
     )
     leap = LeapConfig(
-        max_distance=float(leap_raw["max_distance"]),
-        duration=float(leap_raw["duration"]),
-        max_height=float(leap_raw["max_height"]),
-        landing_squash_duration=float(leap_raw["landing_squash_duration"]),
+        max_distance=_parse_float(leap_raw, "max_distance", "leap", min_value=1.0),
+        duration=_parse_float(leap_raw, "duration", "leap", min_value=1e-6),
+        max_height=_parse_float(leap_raw, "max_height", "leap", min_value=0.0),
+        landing_squash_duration=_parse_float(
+            leap_raw,
+            "landing_squash_duration",
+            "leap",
+            min_value=0.0,
+        ),
     )
     animation = AnimationConfig(
-        bob_rate=float(anim_raw["bob_rate"]),
-        run_cycle_rate=float(anim_raw["run_cycle_rate"]),
-        stride_length=float(anim_raw["stride_length"]),
-        lift_height=float(anim_raw["lift_height"]),
-        walk_bob_height=float(anim_raw["walk_bob_height"]),
-        idle_breath_rate=float(anim_raw["idle_breath_rate"]),
-        idle_breath_amp=float(anim_raw["idle_breath_amp"]),
-        player_scale=float(anim_raw["player_scale"]),
+        run_cycle_rate=_parse_float(anim_raw, "run_cycle_rate", "animation", min_value=0.0),
+        stride_length=_parse_float(anim_raw, "stride_length", "animation", min_value=0.0),
+        lift_height=_parse_float(anim_raw, "lift_height", "animation", min_value=0.0),
+        walk_bob_height=_parse_float(anim_raw, "walk_bob_height", "animation", min_value=0.0),
+        idle_breath_rate=_parse_float(anim_raw, "idle_breath_rate", "animation", min_value=0.0),
+        idle_breath_amp=_parse_float(anim_raw, "idle_breath_amp", "animation", min_value=0.0),
+        player_scale=_parse_float(anim_raw, "player_scale", "animation", min_value=0.1),
     )
 
     return GameplayConfig(
@@ -177,34 +215,48 @@ def _parse_gameplay(data: dict[str, dict[str, object]]) -> GameplayConfig:
 
 
 def _parse_camera(data: dict[str, dict[str, object]]) -> CameraConfig:
-    """Build a typed CameraConfig from raw `camera.toml` tables."""
+    """Build a validated CameraConfig from raw `camera.toml` tables."""
     camera_raw = data["camera"]
+    min_zoom = _parse_float(camera_raw, "min_user_zoom", "camera", min_value=0.1)
+    max_zoom = _parse_float(camera_raw, "max_user_zoom", "camera", min_value=0.1)
+
+    if min_zoom > max_zoom:
+        raise ValueError(
+            f"Expected camera.min_user_zoom ({min_zoom}) <= max_user_zoom ({max_zoom})"
+        )
 
     return CameraConfig(
-        base_zoom=float(camera_raw["base_zoom"]),
-        min_user_zoom=float(camera_raw["min_user_zoom"]),
-        max_user_zoom=float(camera_raw["max_user_zoom"]),
-        zoom_step=float(camera_raw["zoom_step"]),
-        smoothness=float(camera_raw["smoothness"]),
-        shake_default_duration=float(camera_raw["shake_default_duration"]),
-        shake_default_intensity=float(camera_raw["shake_default_intensity"]),
+        base_zoom=_parse_float(camera_raw, "base_zoom", "camera", min_value=0.1),
+        min_user_zoom=min_zoom,
+        max_user_zoom=max_zoom,
+        zoom_step=_parse_float(camera_raw, "zoom_step", "camera", min_value=0.0),
+        smoothness=_parse_float(camera_raw, "smoothness", "camera", min_value=0.0),
+        shake_default_duration=_parse_float(
+            camera_raw,
+            "shake_default_duration",
+            "camera",
+            min_value=0.0,
+        ),
+        shake_default_intensity=_parse_float(
+            camera_raw,
+            "shake_default_intensity",
+            "camera",
+            min_value=0.0,
+        ),
     )
 
 
 def _parse_flag(table: dict[str, object], key: str) -> bool:
     """Parse an integer debug toggle (1 = on, 0 = off) into a boolean."""
-    raw = table[key]
-    if isinstance(raw, bool) or not isinstance(raw, int):
-        raise ValueError(f"Expected integer 0 or 1 for debug.{key}, got {type(raw).__name__}")
+    value = _parse_int(table, key, "debug")
+    if value not in (0, 1):
+        raise ValueError(f"Expected 0 or 1 for debug.{key}, got {value}")
 
-    if raw not in (0, 1):
-        raise ValueError(f"Expected 0 or 1 for debug.{key}, got {raw}")
-
-    return bool(raw)
+    return bool(value)
 
 
 def _parse_debug(data: dict[str, dict[str, object]]) -> DebugConfig:
-    """Build a typed DebugConfig from the `[debug]` table in `gameplay.toml`."""
+    """Build a validated DebugConfig from the `[debug]` table in `gameplay.toml`."""
     debug_raw = data["debug"]
 
     return DebugConfig(
@@ -213,7 +265,7 @@ def _parse_debug(data: dict[str, dict[str, object]]) -> DebugConfig:
         show_targets=_parse_flag(debug_raw, "show_targets"),
         show_sockets=_parse_flag(debug_raw, "show_sockets"),
         show_telemetry=_parse_flag(debug_raw, "show_telemetry"),
-        pane_width=int(debug_raw["pane_width"]),
+        pane_width=_parse_int(debug_raw, "pane_width", "debug", min_value=180),
     )
 
 
