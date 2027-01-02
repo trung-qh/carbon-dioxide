@@ -14,12 +14,9 @@ from ..domain.catalogs.player import (
     BASE_PELVIS_MESH,
     BASE_TORSO_MESH,
 )
-from ..domain.catalogs.weapons import (
-    STANDARD_LONGSWORD_MESH,
-    STANDARD_LONGSWORD_PALETTE,
-)
+from ..domain.catalogs.weapons import WEAPONS
 from ..domain.meshes import Color, Point2D
-from ..ecs.components import BaseBody, Transform
+from ..ecs.components import BaseBody, EquipmentLoadout, Transform
 from .pipeline import RenderPipeline
 
 # Ground shadow and landing dust colors and sizing
@@ -178,13 +175,15 @@ def render_base_players(
     gameplay_config: GameplayConfig,
 ) -> None:
     """Queue ground decals and layer-ordered draw calls for all base players."""
-    for _entity_id, (transform, body) in esper.get_components(Transform, BaseBody):
+    for entity_id, (transform, body) in esper.get_components(Transform, BaseBody):
+        loadout = esper.try_component(entity_id, EquipmentLoadout)
         submit_base_player(
             pipeline,
             camera,
             transform,
             body,
             gameplay_config,
+            loadout=loadout,
         )
 
 
@@ -194,6 +193,7 @@ def submit_base_player(
     transform: Transform,
     body: BaseBody,
     gameplay_config: GameplayConfig,
+    loadout: EquipmentLoadout | None = None,
 ) -> None:
     """Queue one base player's decals and facing-ordered socket draw commands."""
     _submit_ground_decals(
@@ -314,16 +314,15 @@ def submit_base_player(
         show_back_hair,
         flip_x,
     )
-    pipeline.submit_rotated_mesh(
-        sort_y=sort_y,
-        mesh=STANDARD_LONGSWORD_MESH,
-        palette=STANDARD_LONGSWORD_PALETTE,
-        x=main_hand[0],
-        y=main_hand[1],
-        scale=scale,
-        angle_deg=sword_angle_deg,
-        layer=layers["weapon"],
-        flip_x=sword_flip_x,
+    _submit_weapon_socket(
+        pipeline,
+        sort_y,
+        layers["weapon"],
+        loadout,
+        main_hand,
+        scale,
+        sword_angle_deg,
+        sword_flip_x,
     )
     pipeline.submit(
         sort_y=sort_y,
@@ -336,6 +335,37 @@ def submit_base_player(
             limb_width,
             hand_radius,
         ),
+    )
+
+
+def _submit_weapon_socket(
+    pipeline: RenderPipeline,
+    sort_y: float,
+    layer: int,
+    loadout: EquipmentLoadout | None,
+    hand_pos: Point2D,
+    scale: float,
+    angle_deg: float,
+    flip_x: bool,
+) -> None:
+    """Queue the equipped sword mesh at the right-hand socket."""
+    if loadout is None or loadout.weapon is None:
+        return
+
+    weapon = WEAPONS.get(loadout.weapon.item_id)
+    if weapon is None:
+        return
+
+    pipeline.submit_rotated_mesh(
+        sort_y=sort_y,
+        mesh=weapon.mesh,
+        palette=weapon.palette,
+        x=hand_pos[0],
+        y=hand_pos[1],
+        scale=scale,
+        angle_deg=angle_deg,
+        layer=layer,
+        flip_x=flip_x,
     )
 
 

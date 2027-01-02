@@ -8,8 +8,9 @@ import pygame
 
 from ..core.camera import Camera
 from ..core.config import GameplayConfig
+from ..domain.catalogs.weapons import WEAPON_ORDER, WEAPONS
 from ..domain.meshes import Color, Point2D
-from ..ecs.components import BaseBody, Collider, JumpArc, Transform
+from ..ecs.components import BaseBody, Collider, EquipmentLoadout, EquippedItem, JumpArc, Transform
 from ..rendering.pipeline import RenderPipeline
 from ..rendering.skeleton_renderer import resolve_player_sockets
 from .state import DebugState
@@ -312,8 +313,8 @@ def _draw_debug_pane(
         screen.blit(text, (swatch_rect.right + 8, cursor_y))
         cursor_y += text.get_height() + 4
 
-    # Bottom placeholder ready for Milestone 2 weapon/armor cycling buttons.
-    _draw_milestone_placeholder(screen, pane_rect, fonts)
+    # Step 2A weapon cycling controls at the bottom of the pane.
+    _draw_weapon_controls(screen, pane_rect, debug_state, fonts)
 
     # Register pane background last so empty clicks inside the dock don't walk the player.
     debug_state.register_click_target(pane_rect, lambda: None)
@@ -342,12 +343,17 @@ def _draw_toggle_button(
     screen.blit(status_surf, (rect.right - status_surf.get_width() - 10, text_y))
 
 
-def _draw_milestone_placeholder(
+def _draw_weapon_controls(
     screen: pygame.Surface,
     pane_rect: pygame.Rect,
+    debug_state: DebugState,
     fonts: _DebugFonts,
 ) -> None:
-    """Render the Milestone 2 equipment-cycling placeholder box at the pane bottom."""
+    """Render clickable `<` / `>` cycling controls for Sword tier at pane bottom."""
+    loadout = _get_player_loadout()
+    if loadout is None:
+        return
+
     box_height = 68
     box_rect = pygame.Rect(
         pane_rect.x + PANEL_PADDING,
@@ -355,15 +361,94 @@ def _draw_milestone_placeholder(
         pane_rect.width - PANEL_PADDING * 2,
         box_height,
     )
-
     pygame.draw.rect(screen, (28, 36, 33), box_rect, border_radius=4)
     pygame.draw.rect(screen, PANEL_BORDER_COLOR, box_rect, 1, border_radius=4)
 
-    line_one = fonts.small.render("Equipment Cycling", True, TEXT_PRIMARY)
-    line_two = fonts.small.render("Ready for Milestone 2", True, TEXT_MUTED)
+    title = fonts.small.render("WEAPON TEST", True, TEXT_MUTED)
+    screen.blit(title, (box_rect.x + 10, box_rect.y + 8))
 
-    screen.blit(line_one, (box_rect.x + 10, box_rect.y + 14))
-    screen.blit(line_two, (box_rect.x + 10, box_rect.y + 36))
+    sword_value = "None"
+    if loadout.weapon is not None and loadout.weapon.item_id in WEAPONS:
+        sword_value = WEAPONS[loadout.weapon.item_id].name
+
+    _draw_cycler_row(
+        screen,
+        debug_state,
+        box_rect.x + 8,
+        box_rect.y + 30,
+        box_rect.width - 16,
+        "Sword",
+        sword_value,
+        TEXT_PRIMARY,
+        fonts.body,
+        on_prev=lambda: _cycle_weapon(loadout, -1),
+        on_next=lambda: _cycle_weapon(loadout, 1),
+    )
+
+
+def _draw_cycler_row(
+    screen: pygame.Surface,
+    debug_state: DebugState,
+    x: int,
+    y: int,
+    width: int,
+    label: str,
+    value: str,
+    value_color: Color,
+    font: pygame.font.Font,
+    on_prev: Callable[[], None],
+    on_next: Callable[[], None],
+) -> None:
+    """Draw one labeled `<  value  >` selector row and register arrow click targets."""
+    row_height = 26
+    arrow_w = 24
+    prev_rect = pygame.Rect(x, y, arrow_w, row_height)
+    next_rect = pygame.Rect(x + width - arrow_w, y, arrow_w, row_height)
+
+    for rect, text in ((prev_rect, "<"), (next_rect, ">")):
+        pygame.draw.rect(screen, (48, 62, 56), rect, border_radius=3)
+        pygame.draw.rect(screen, BUTTON_BORDER_COLOR, rect, 1, border_radius=3)
+        arrow_surf = font.render(text, True, TEXT_PRIMARY)
+        screen.blit(
+            arrow_surf,
+            (
+                rect.centerx - arrow_surf.get_width() // 2,
+                rect.centery - arrow_surf.get_height() // 2,
+            ),
+        )
+
+    debug_state.register_click_target(prev_rect, on_prev)
+    debug_state.register_click_target(next_rect, on_next)
+
+    center_x = x + width // 2
+    combined = f"{label}: "
+    label_surf = font.render(combined, True, TEXT_MUTED)
+    value_surf = font.render(value, True, value_color)
+    total_w = label_surf.get_width() + value_surf.get_width()
+    start_x = center_x - total_w // 2
+    text_y = y + (row_height - label_surf.get_height()) // 2
+
+    screen.blit(label_surf, (start_x, text_y))
+    screen.blit(value_surf, (start_x + label_surf.get_width(), text_y))
+
+
+def _get_player_loadout() -> EquipmentLoadout | None:
+    """Return the first player entity's EquipmentLoadout component if present."""
+    for _entity_id, (_body, loadout) in esper.get_components(BaseBody, EquipmentLoadout):
+        return loadout
+
+    return None
+
+
+def _cycle_weapon(loadout: EquipmentLoadout, delta: int) -> None:
+    """Cycle the active sword through `None -> tier_1 -> ... -> tier_5`."""
+    options: list[str | None] = [None, *WEAPON_ORDER]
+    current_id = loadout.weapon.item_id if loadout.weapon is not None else None
+
+    index = options.index(current_id) if current_id in options else 0
+    next_id = options[(index + delta) % len(options)]
+
+    loadout.weapon = None if next_id is None else EquippedItem(item_id=next_id)
 
 
 def _flip_flag(debug_state: DebugState, attr_name: str) -> None:

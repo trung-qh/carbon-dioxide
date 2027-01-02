@@ -14,7 +14,7 @@ from .core.loop import FixedTimestep
 from .debug.overlay import render_debug_overlay
 from .debug.state import DebugState
 from .domain.catalogs.zones import DEFAULT_ZONE, ZoneDef
-from .ecs.components import BaseBody, Collider, Transform
+from .ecs.components import BaseBody, Collider, EquipmentLoadout, EquippedItem, Transform
 from .ecs.systems.collision import SoftSeparationProcessor
 from .ecs.systems.markers import GroundMarkerProcessor
 from .ecs.systems.movement import JumpArcProcessor, MovementProcessor
@@ -87,6 +87,7 @@ class App:
             Transform(speed=config.gameplay.player.move_speed),
             BaseBody(),
             Collider(radius=16.0),
+            EquipmentLoadout(weapon=EquippedItem(item_id="tier_1")),
         )
 
         camera.sync_viewport(*screen.get_size())

@@ -25,3 +25,14 @@ class Mesh2D:
     mesh_id: str
     facets: tuple[PolyFacet, ...]
     pivot: Point2D = (0.0, 0.0)
+
+
+def mirror_y_poly(half_pts: tuple[Point2D, ...]) -> tuple[Point2D, ...]:
+    """Mirror upper-half points (`y <= 0`) across `y = 0` to close a symmetric polygon."""
+    lower = tuple(
+        (x, -y)
+        for x, y in reversed(half_pts)
+        if y < 0.0
+    )
+
+    return half_pts + lower

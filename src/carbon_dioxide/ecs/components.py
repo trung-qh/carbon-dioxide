@@ -94,3 +94,17 @@ class GroundMarker:
     duration: float = 0.45
     start_radius: float = 4.0
     max_radius: float = 20.0
+
+
+@dataclass
+class EquippedItem:
+    """Reference to one equipped catalog item by ID."""
+
+    item_id: str
+
+
+@dataclass
+class EquipmentLoadout:
+    """Active equipment slots for an entity (weapons only in Step 2A)."""
+
+    weapon: EquippedItem | None = None
