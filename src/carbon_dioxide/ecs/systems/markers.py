@@ -28,5 +28,6 @@ class GroundMarkerProcessor(esper.Processor):
             if marker.timer >= marker.duration:
                 expired.append(entity_id)
 
+        # Delete immediately so a click before the next tick cannot double-delete it.
         for entity_id in expired:
-            esper.delete_entity(entity_id)
+            esper.delete_entity(entity_id, immediate=True)
