@@ -4,7 +4,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-# Project root sits three levels above src/carbon_dioxide/core/config.py
+# Project root sits three levels above src/co2/core/config.py
 DEFAULT_CONFIG_DIR = Path(__file__).resolve().parents[3] / "config"
 
 
