@@ -14,6 +14,10 @@ from ..domain.catalogs.player import (
     BASE_PELVIS_MESH,
     BASE_TORSO_MESH,
 )
+from ..domain.catalogs.weapons import (
+    STANDARD_LONGSWORD_MESH,
+    STANDARD_LONGSWORD_PALETTE,
+)
 from ..domain.meshes import Color, Point2D
 from ..ecs.components import BaseBody, Transform
 from .pipeline import RenderPipeline
@@ -40,10 +44,17 @@ LIMB_THICKNESS = 2.6
 HAND_RADIUS = 1.9
 FOOT_RADIUS = 2.1
 
-# Directional facing cues
-BACK_FACING_THRESHOLD = -0.35
-FRONT_VIEW_THRESHOLD = 0.55
+# Directional facing cues (above horizontal looks away; below looks toward camera)
+NORTH_FACING_THRESHOLD = 0.0
+SIDE_FACING_THRESHOLD = 0.35
 EYE_COLOR: Color = (38, 28, 24)
+
+# Relaxed downward sword carry blending facing direction with gravity
+SWORD_FACING_SPREAD = 0.90
+SWORD_DOWN_BIAS = 0.72
+SWORD_VERTICAL_TILT = 0.32
+SWORD_NORTH_OUTWARD_NUDGE = 0.28
+SWORD_WALK_SWAY_DEG = 8.0
 
 
 @dataclass(frozen=True)
@@ -98,31 +109,339 @@ def resolve_player_sockets(
     return sockets.hip_center, sockets.torso_center, sockets.head_center
 
 
+def resolve_socket_layers(facing_angle: float) -> dict[str, int]:
+    """Return dynamic z-layer order for each player socket based on facing angle."""
+    facing_x = math.cos(facing_angle)
+    facing_away = math.sin(facing_angle) < NORTH_FACING_THRESHOLD
+
+    # Keep small bands around South (in front) and North (behind) to avoid pops at x=0.
+    if facing_away:
+        sword_in_front = facing_x > SIDE_FACING_THRESHOLD
+    else:
+        sword_in_front = facing_x >= -SIDE_FACING_THRESHOLD
+
+    # Facing away (NE): right hand on top, then sword, then body.
+    if facing_away and sword_in_front:
+        return {
+            "off_arm": 2,
+            "legs": 3,
+            "pelvis": 4,
+            "torso": 5,
+            "head": 6,
+            "weapon": 7,
+            "main_arm": 8,
+            "cape": 9,
+        }
+
+    # Facing away (NW/N): right hand lowest, then sword, then body.
+    if facing_away:
+        return {
+            "main_arm": 1,
+            "weapon": 2,
+            "off_arm": 2,
+            "legs": 3,
+            "pelvis": 4,
+            "torso": 5,
+            "head": 6,
+            "cape": 7,
+        }
+
+    # Facing camera (SE/E/S): right hand on top, then sword, then rest of body.
+    if sword_in_front:
+        return {
+            "cape": 1,
+            "off_arm": 2,
+            "legs": 3,
+            "pelvis": 4,
+            "torso": 5,
+            "head": 6,
+            "weapon": 7,
+            "main_arm": 8,
+        }
+
+    # Facing camera (SW/W): right hand lowest, then sword, then rest of body.
+    return {
+        "cape": 1,
+        "main_arm": 2,
+        "weapon": 3,
+        "legs": 4,
+        "pelvis": 5,
+        "torso": 6,
+        "head": 7,
+        "off_arm": 8,
+    }
+
+
 def render_base_players(
     pipeline: RenderPipeline,
     camera: Camera,
     gameplay_config: GameplayConfig,
 ) -> None:
-    """Queue ground decals and Y-sorted draw calls for all base players."""
+    """Queue ground decals and layer-ordered draw calls for all base players."""
     for _entity_id, (transform, body) in esper.get_components(Transform, BaseBody):
-        _submit_ground_decals(
+        submit_base_player(
             pipeline,
             camera,
             transform,
+            body,
             gameplay_config,
         )
 
+
+def submit_base_player(
+    pipeline: RenderPipeline,
+    camera: Camera,
+    transform: Transform,
+    body: BaseBody,
+    gameplay_config: GameplayConfig,
+) -> None:
+    """Queue one base player's decals and facing-ordered socket draw commands."""
+    _submit_ground_decals(
+        pipeline,
+        camera,
+        transform,
+        gameplay_config,
+    )
+
+    anim = gameplay_config.animation
+    scale = camera.zoom * anim.hero_scale
+
+    facing_x = math.cos(transform.facing_angle)
+    facing_y = math.sin(transform.facing_angle)
+    facing_sign = 1.0 if facing_x >= 0.0 else -1.0
+    flip_x = facing_x < 0.0
+    facing_away = facing_y < NORTH_FACING_THRESHOLD
+    show_back_hair = facing_away
+    airborne = transform.z > 0.5
+
+    squash = _compute_landing_squash(
+        transform.landing_timer,
+        gameplay_config.leap.landing_squash_duration,
+    )
+    body_offset_y = _compute_body_offset_y(transform, anim, airborne, squash)
+
+    base_x, ground_y = camera.world_to_screen(transform.x, transform.y, transform.z)
+    sockets = _compute_sockets(base_x, ground_y, body_offset_y, facing_sign, scale)
+    pose = _compute_pose(
+        transform,
+        anim,
+        sockets,
+        ground_y,
+        airborne,
+        squash,
+        facing_x,
+        facing_y,
+        facing_sign,
+        scale,
+    )
+
+    limb_width = max(1, int(LIMB_THICKNESS * scale))
+    hand_radius = max(1, int(HAND_RADIUS * scale))
+    foot_radius = max(1, int(FOOT_RADIUS * scale))
+
+    # Top-left light rule: limbs on screen-left stay lit; limbs on screen-right are shaded.
+    left_limb_color = body.skin["base"]
+    right_limb_color = body.skin["shade"]
+    back_is_left = sockets.back_hip[0] < sockets.hip_center[0]
+    back_limb_color = left_limb_color if back_is_left else right_limb_color
+    front_limb_color = right_limb_color if back_is_left else left_limb_color
+
+    # Keep the sword in the character's anatomical right hand in every direction.
+    main_is_back = (not back_is_left) if facing_away else back_is_left
+    if main_is_back:
+        main_shoulder, main_hand, main_arm_color = sockets.back_shoulder, pose.back_hand, back_limb_color
+        off_shoulder, off_hand, off_arm_color = sockets.front_shoulder, pose.front_hand, front_limb_color
+    else:
+        main_shoulder, main_hand, main_arm_color = sockets.front_shoulder, pose.front_hand, front_limb_color
+        off_shoulder, off_hand, off_arm_color = sockets.back_shoulder, pose.back_hand, back_limb_color
+
+    sword_angle_deg, sword_flip_x = _compute_sword_orientation(transform)
+    layers = resolve_socket_layers(transform.facing_angle)
+    sort_y = transform.y
+
+    pipeline.submit(
+        sort_y=sort_y,
+        layer=layers["legs"],
+        draw_fn=lambda screen: _draw_legs(
+            screen,
+            sockets,
+            pose,
+            back_limb_color,
+            front_limb_color,
+            limb_width,
+            foot_radius,
+        ),
+    )
+    pipeline.submit_mesh(
+        sort_y=sort_y,
+        mesh=BASE_PELVIS_MESH,
+        palette=body.cloth,
+        x=sockets.hip_center[0],
+        y=sockets.hip_center[1],
+        scale=scale,
+        layer=layers["pelvis"],
+    )
+    pipeline.submit(
+        sort_y=sort_y,
+        layer=layers["off_arm"],
+        draw_fn=lambda screen: _draw_arm(
+            screen,
+            off_shoulder,
+            off_hand,
+            off_arm_color,
+            limb_width,
+            hand_radius,
+        ),
+    )
+    pipeline.submit_mesh(
+        sort_y=sort_y,
+        mesh=BASE_TORSO_MESH,
+        palette=body.skin,
+        x=sockets.torso_center[0],
+        y=sockets.torso_center[1],
+        scale=scale,
+        layer=layers["torso"],
+    )
+    _submit_head_socket(
+        pipeline,
+        sort_y,
+        layers["head"],
+        sockets.head_center,
+        body,
+        facing_x,
+        facing_y,
+        scale,
+        show_back_hair,
+        flip_x,
+    )
+    pipeline.submit_rotated_mesh(
+        sort_y=sort_y,
+        mesh=STANDARD_LONGSWORD_MESH,
+        palette=STANDARD_LONGSWORD_PALETTE,
+        x=main_hand[0],
+        y=main_hand[1],
+        scale=scale,
+        angle_deg=sword_angle_deg,
+        layer=layers["weapon"],
+        flip_x=sword_flip_x,
+    )
+    pipeline.submit(
+        sort_y=sort_y,
+        layer=layers["main_arm"],
+        draw_fn=lambda screen: _draw_arm(
+            screen,
+            main_shoulder,
+            main_hand,
+            main_arm_color,
+            limb_width,
+            hand_radius,
+        ),
+    )
+
+
+def _compute_sword_orientation(transform: Transform) -> tuple[float, bool]:
+    """Return `(angle_deg, flip_x)` for relaxed downward sword carry with top-left light."""
+    facing_x = math.cos(transform.facing_angle)
+    facing_y = math.sin(transform.facing_angle)
+
+    # Blend facing direction with downward hang so the sword stays relaxed.
+    blade_dx = facing_x * SWORD_FACING_SPREAD
+    blade_dy = SWORD_DOWN_BIAS + facing_y * SWORD_VERTICAL_TILT
+
+    # Tilt straight-north carry slightly outward so it reads past the body.
+    if abs(facing_x) < 0.2 and facing_y < 0.0:
+        blade_dx += SWORD_NORTH_OUTWARD_NUDGE
+
+    walk_sway = math.sin(transform.run_phase) * SWORD_WALK_SWAY_DEG if transform.is_moving else 0.0
+
+    # Flip when blade normal faces closer to top-left light (-1, -1) with left bevel up.
+    if blade_dx < blade_dy:
+        angle_deg = math.degrees(math.atan2(blade_dy, -blade_dx)) - walk_sway
+
+        return angle_deg, True
+
+    # Negative angle because pygame.transform.rotozoom rotates counter-clockwise.
+    angle_deg = -math.degrees(math.atan2(blade_dy, blade_dx)) + walk_sway
+
+    return angle_deg, False
+
+
+def _draw_legs(
+    screen: pygame.Surface,
+    sockets: _PlayerSockets,
+    pose: _LimbPose,
+    off_color: Color,
+    main_color: Color,
+    limb_width: int,
+    foot_radius: int,
+) -> None:
+    """Draw both bare legs in back-to-front order."""
+    _draw_leg(
+        screen,
+        sockets.back_hip,
+        pose.back_knee,
+        pose.back_foot,
+        off_color,
+        limb_width,
+        foot_radius,
+    )
+    _draw_leg(
+        screen,
+        sockets.front_hip,
+        pose.front_knee,
+        pose.front_foot,
+        main_color,
+        limb_width,
+        foot_radius,
+    )
+
+
+def _submit_head_socket(
+    pipeline: RenderPipeline,
+    sort_y: float,
+    layer: int,
+    head_center: Point2D,
+    body: BaseBody,
+    facing_x: float,
+    facing_y: float,
+    scale: float,
+    show_back_hair: bool,
+    flip_x: bool,
+) -> None:
+    """Queue head mesh, directional face/back-hair detail, and hair cap at one layer."""
+    pipeline.submit_mesh(
+        sort_y=sort_y,
+        mesh=BASE_HEAD_MESH,
+        palette=body.skin,
+        x=head_center[0],
+        y=head_center[1],
+        scale=scale,
+        layer=layer,
+    )
+
+    if show_back_hair:
         pipeline.submit(
-            sort_y=transform.y,
-            draw_fn=lambda screen, t=transform, b=body: _draw_player(
-                screen,
-                pipeline,
-                camera,
-                t,
-                b,
-                gameplay_config,
-            ),
+            sort_y=sort_y,
+            layer=layer,
+            draw_fn=lambda screen: _draw_back_hair(screen, head_center, body.hair, scale),
         )
+    else:
+        pipeline.submit(
+            sort_y=sort_y,
+            layer=layer,
+            draw_fn=lambda screen: _draw_eyes(screen, head_center, facing_x, facing_y, scale),
+        )
+
+    pipeline.submit_mesh(
+        sort_y=sort_y,
+        mesh=BASE_HAIR_MESH,
+        palette=body.hair,
+        x=head_center[0],
+        y=head_center[1],
+        scale=scale,
+        layer=layer,
+        flip_x=flip_x,
+    )
 
 
 def _submit_ground_decals(
@@ -136,6 +455,7 @@ def _submit_ground_decals(
     scale = camera.zoom * gameplay_config.animation.hero_scale
 
     def draw_decal(screen: pygame.Surface) -> None:
+        """Draw the player's ground shadow and any active landing dust ring."""
         ground_x, ground_y = camera.world_to_screen(transform.x, transform.y, 0.0)
 
         _draw_shadow(screen, ground_x, ground_y, transform.z, scale)
@@ -199,145 +519,6 @@ def _draw_landing_dust(
     pygame.draw.ellipse(surface, (*DUST_COLOR, alpha), rect, stroke)
 
     screen.blit(surface, (ground_x - radius_x - 2, ground_y - radius_y - 2))
-
-
-def _draw_player(
-    screen: pygame.Surface,
-    pipeline: RenderPipeline,
-    camera: Camera,
-    transform: Transform,
-    body: BaseBody,
-    gameplay_config: GameplayConfig,
-) -> None:
-    """Render the unarmored base player turned toward `transform.facing_angle`."""
-    anim = gameplay_config.animation
-    scale = camera.zoom * anim.hero_scale
-
-    facing_x = math.cos(transform.facing_angle)
-    facing_y = math.sin(transform.facing_angle)
-    facing_sign = 1.0 if facing_x >= 0.0 else -1.0
-    flip_x = facing_x < 0.0
-    facing_away = facing_y < BACK_FACING_THRESHOLD
-    front_view = facing_y > FRONT_VIEW_THRESHOLD and abs(facing_x) < FRONT_VIEW_THRESHOLD
-    airborne = transform.z > 0.5
-
-    squash = _compute_landing_squash(
-        transform.landing_timer,
-        gameplay_config.leap.landing_squash_duration,
-    )
-    body_offset_y = _compute_body_offset_y(transform, anim, airborne, squash)
-
-    base_x, ground_y = camera.world_to_screen(transform.x, transform.y, transform.z)
-    sockets = _compute_sockets(base_x, ground_y, body_offset_y, facing_sign, scale)
-    pose = _compute_pose(
-        transform,
-        anim,
-        sockets,
-        ground_y,
-        airborne,
-        squash,
-        facing_x,
-        facing_y,
-        facing_sign,
-        scale,
-    )
-
-    limb_width = max(1, int(LIMB_THICKNESS * scale))
-    hand_radius = max(1, int(HAND_RADIUS * scale))
-    foot_radius = max(1, int(FOOT_RADIUS * scale))
-
-    # Top-left light rule: limbs on screen-left stay lit; limbs on screen-right are shaded.
-    left_limb_color = body.skin["base"]
-    right_limb_color = body.skin["shade"]
-    back_is_left = sockets.back_hip[0] < sockets.hip_center[0]
-    back_limb_color = left_limb_color if back_is_left else right_limb_color
-    front_limb_color = right_limb_color if back_is_left else left_limb_color
-
-    # Draw back-to-front so closer limbs naturally overlap the torso.
-    if not front_view:
-        _draw_arm(
-            screen,
-            sockets.back_shoulder,
-            pose.back_hand,
-            back_limb_color,
-            limb_width,
-            hand_radius,
-        )
-
-    _draw_leg(
-        screen,
-        sockets.back_hip,
-        pose.back_knee,
-        pose.back_foot,
-        back_limb_color,
-        limb_width,
-        foot_radius,
-    )
-    _draw_leg(
-        screen,
-        sockets.front_hip,
-        pose.front_knee,
-        pose.front_foot,
-        front_limb_color,
-        limb_width,
-        foot_radius,
-    )
-
-    # Symmetric body meshes keep authored top-left lighting without flipping.
-    pipeline.blit_mesh(
-        screen,
-        BASE_PELVIS_MESH,
-        body.cloth,
-        *sockets.hip_center,
-        scale,
-    )
-    pipeline.blit_mesh(
-        screen,
-        BASE_TORSO_MESH,
-        body.skin,
-        *sockets.torso_center,
-        scale,
-    )
-    pipeline.blit_mesh(
-        screen,
-        BASE_HEAD_MESH,
-        body.skin,
-        *sockets.head_center,
-        scale,
-    )
-
-    if facing_away:
-        _draw_back_hair(screen, sockets.head_center, body.hair, scale)
-    else:
-        _draw_eyes(screen, sockets.head_center, facing_x, facing_y, scale)
-
-    pipeline.blit_mesh(
-        screen,
-        BASE_HAIR_MESH,
-        body.hair,
-        *sockets.head_center,
-        scale,
-        flip_x=flip_x,
-    )
-
-    if front_view:
-        _draw_arm(
-            screen,
-            sockets.back_shoulder,
-            pose.back_hand,
-            back_limb_color,
-            limb_width,
-            hand_radius,
-        )
-
-    _draw_arm(
-        screen,
-        sockets.front_shoulder,
-        pose.front_hand,
-        front_limb_color,
-        limb_width,
-        hand_radius,
-    )
 
 
 def _draw_eyes(

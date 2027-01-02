@@ -287,6 +287,60 @@ class RenderPipeline:
         """Queue an entity draw callback sorted by world Y coordinate and layer."""
         self._items.append(RenderItem(sort_y=sort_y, layer=layer, draw_fn=draw_fn))
 
+    def submit_mesh(
+        self,
+        sort_y: float,
+        mesh: Mesh2D,
+        palette: Palette,
+        x: float,
+        y: float,
+        scale: float,
+        layer: int = 0,
+        flip_x: bool = False,
+    ) -> None:
+        """Queue a cached Mesh2D blit sorted by world Y coordinate and layer."""
+        self.submit(
+            sort_y=sort_y,
+            layer=layer,
+            draw_fn=lambda screen: self.blit_mesh(
+                screen,
+                mesh,
+                palette,
+                x,
+                y,
+                scale,
+                flip_x=flip_x,
+            ),
+        )
+
+    def submit_rotated_mesh(
+        self,
+        sort_y: float,
+        mesh: Mesh2D,
+        palette: Palette,
+        x: float,
+        y: float,
+        scale: float,
+        angle_deg: float,
+        layer: int = 0,
+        flip_x: bool = False,
+    ) -> None:
+        """Queue a rotated Mesh2D blit sorted by world Y coordinate and layer."""
+        self.submit(
+            sort_y=sort_y,
+            layer=layer,
+            draw_fn=lambda screen: self.blit_rotated_mesh(
+                screen,
+                mesh,
+                palette,
+                x,
+                y,
+                scale,
+                angle_deg=angle_deg,
+                flip_x=flip_x,
+            ),
+        )
+
     def blit_mesh(
         self,
         screen: pygame.Surface,
@@ -300,6 +354,30 @@ class RenderPipeline:
         """Blit a cached Mesh2D centered on its pivot at screen position `(x, y)`."""
         baked = self.surfaces.get_mesh(mesh, palette, scale, flip_x=flip_x)
         screen.blit(baked.surface, (x - baked.offset_x, y - baked.offset_y))
+
+    def blit_rotated_mesh(
+        self,
+        screen: pygame.Surface,
+        mesh: Mesh2D,
+        palette: Palette,
+        x: float,
+        y: float,
+        scale: float,
+        angle_deg: float,
+        flip_x: bool = False,
+    ) -> None:
+        """Blit a cached Mesh2D rotated around its pivot using `rotozoom`."""
+        baked = self.surfaces.get_mesh(mesh, palette, scale, flip_x=flip_x)
+        rotated = pygame.transform.rotozoom(baked.surface, angle_deg, 1.0)
+
+        # Rotate the pivot-to-center vector so the grip stays pinned to the hand socket.
+        center_dx = baked.surface.get_width() * 0.5 - baked.offset_x
+        center_dy = baked.surface.get_height() * 0.5 - baked.offset_y
+        offset = pygame.Vector2(center_dx, center_dy).rotate(-angle_deg)
+
+        blit_x = x + offset.x - rotated.get_width() * 0.5
+        blit_y = y + offset.y - rotated.get_height() * 0.5
+        screen.blit(rotated, (blit_x, blit_y))
 
     def flush(self, screen: pygame.Surface, camera: Camera, zone: ZoneDef = DEFAULT_ZONE) -> None:
         """Render all layers in order and clear queued commands for the next frame."""
