@@ -90,13 +90,29 @@ class CameraConfig:
 
 
 @dataclass(frozen=True)
+class DebugConfig:
+    """Debug overlay visibility flags and side-pane width."""
+
+    # Layer toggles parsed from 1 (on) or 0 (off)
+    enabled: bool
+    show_hitboxes: bool
+    show_targets: bool
+    show_sockets: bool
+    show_telemetry: bool
+
+    # Right-hand debug pane width in pixels
+    pane_width: int
+
+
+@dataclass(frozen=True)
 class AppConfig:
-    """Root immutable config bundle for window, timing, gameplay, and camera."""
+    """Root immutable config bundle for window, timing, gameplay, camera, and debug."""
 
     window: WindowConfig
     timing: TimingConfig
     gameplay: GameplayConfig
     camera: CameraConfig
+    debug: DebugConfig
 
 
 def _read_toml(path: Path) -> dict[str, dict[str, object]]:
@@ -175,6 +191,32 @@ def _parse_camera(data: dict[str, dict[str, object]]) -> CameraConfig:
     )
 
 
+def _parse_flag(table: dict[str, object], key: str) -> bool:
+    """Parse an integer debug toggle (1 = on, 0 = off) into a boolean."""
+    raw = table[key]
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise ValueError(f"Expected integer 0 or 1 for debug.{key}, got {type(raw).__name__}")
+
+    if raw not in (0, 1):
+        raise ValueError(f"Expected 0 or 1 for debug.{key}, got {raw}")
+
+    return bool(raw)
+
+
+def _parse_debug(data: dict[str, dict[str, object]]) -> DebugConfig:
+    """Build a typed DebugConfig from the `[debug]` table in `gameplay.toml`."""
+    debug_raw = data["debug"]
+
+    return DebugConfig(
+        enabled=_parse_flag(debug_raw, "enabled"),
+        show_hitboxes=_parse_flag(debug_raw, "show_hitboxes"),
+        show_targets=_parse_flag(debug_raw, "show_targets"),
+        show_sockets=_parse_flag(debug_raw, "show_sockets"),
+        show_telemetry=_parse_flag(debug_raw, "show_telemetry"),
+        pane_width=int(debug_raw["pane_width"]),
+    )
+
+
 def load_config(config_dir: Path | str = DEFAULT_CONFIG_DIR) -> AppConfig:
     """Load app, gameplay, and camera TOML files into an AppConfig."""
     base_path = Path(config_dir)
@@ -188,4 +230,5 @@ def load_config(config_dir: Path | str = DEFAULT_CONFIG_DIR) -> AppConfig:
         timing=_parse_timing(app_data),
         gameplay=_parse_gameplay(gameplay_data),
         camera=_parse_camera(camera_data),
+        debug=_parse_debug(gameplay_data),
     )

@@ -1,11 +1,13 @@
-"""Translates pygame events into camera, movement, leap, and config actions."""
+"""Translates pygame events into camera, movement, leap, debug, and config actions."""
 
 from collections.abc import Callable
 
 import esper
 import pygame
 
+from ..debug.state import DebugState
 from ..ecs.components import JumpArc, Transform
+from ..ecs.systems.markers import spawn_move_marker
 from ..ecs.systems.movement import trigger_leap
 from .camera import Camera
 from .config import AppConfig
@@ -16,20 +18,22 @@ RIGHT_MOUSE_BUTTON = 3
 
 
 class InputController:
-    """Polls pygame events and routes player, camera, and hot-reload actions."""
+    """Polls pygame events and routes player, camera, debug, and reload actions."""
 
     def __init__(
         self,
         camera: Camera,
         player_eid: int,
+        debug_state: DebugState,
         get_config: Callable[[], AppConfig],
         get_viewport_size: Callable[[], tuple[int, int]],
         on_quit: Callable[[], None],
         on_reload_config: Callable[[], None],
     ) -> None:
-        """Bind event routing to camera, player entity, and app callbacks."""
+        """Bind event routing to camera, player entity, debug state, and callbacks."""
         self._camera = camera
         self._player_eid = player_eid
+        self._debug_state = debug_state
         self._get_config = get_config
         self._get_viewport_size = get_viewport_size
         self._on_quit = on_quit
@@ -57,20 +61,27 @@ class InputController:
         self._camera.sync_viewport(*self._get_viewport_size())
 
     def _handle_mouse_button(self, button: int, screen_pos: tuple[int, int]) -> None:
-        """Send left-clicks to walk and right-clicks to a parabolic leap."""
-        world_x, world_y = self._camera.screen_to_world(*screen_pos)
-
+        """Route left-clicks to the debug pane or walking, and right-clicks to leap."""
         if button == LEFT_MOUSE_BUTTON:
+            # Let active debug pane buttons consume the click before moving the player.
+            if self._debug_state.enabled and self._debug_state.handle_click(screen_pos):
+                return
+
+            world_x, world_y = self._camera.screen_to_world(*screen_pos)
             self._command_walk(world_x, world_y)
 
         elif button == RIGHT_MOUSE_BUTTON:
+            world_x, world_y = self._camera.screen_to_world(*screen_pos)
             self._trigger_leap(world_x, world_y)
 
     def _handle_key_down(self, key: int) -> None:
-        """Handle Spacebar leap and F5 live configuration reload."""
+        """Handle Spacebar leap, F3 debug toggle, and F5 config reload."""
         if key == pygame.K_SPACE:
             world_x, world_y = self._camera.screen_to_world(*pygame.mouse.get_pos())
             self._trigger_leap(world_x, world_y)
+
+        elif key == pygame.K_F3:
+            self._debug_state.toggle()
 
         elif key == pygame.K_F5:
             self._on_reload_config()
@@ -83,14 +94,20 @@ class InputController:
         transform = esper.component_for_entity(self._player_eid, Transform)
         transform.target_x = world_x
         transform.target_y = world_y
+        spawn_move_marker(world_x, world_y)
 
     def _trigger_leap(self, world_x: float, world_y: float) -> None:
-        """Launch the player toward `(world_x, world_y)` using live leap config."""
+        """Launch the player toward `(world_x, world_y)` and mark the landing spot."""
         gameplay = self._get_config().gameplay
-        trigger_leap(
+        launched = trigger_leap(
             self._player_eid,
             world_x,
             world_y,
             gameplay.leap,
             gameplay.player.stop_distance,
         )
+
+        if launched:
+            # Mark the clamped landing point rather than the raw cursor click.
+            arc = esper.component_for_entity(self._player_eid, JumpArc)
+            spawn_move_marker(arc.end_x, arc.end_y)

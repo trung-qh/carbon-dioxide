@@ -11,9 +11,14 @@ from .core.camera import Camera
 from .core.config import AppConfig, load_config
 from .core.input import InputController
 from .core.loop import FixedTimestep
+from .debug.overlay import render_debug_overlay
+from .debug.state import DebugState
 from .domain.catalogs.zones import DEFAULT_ZONE, ZoneDef
-from .ecs.components import BaseBody, Transform
+from .ecs.components import BaseBody, Collider, Transform
+from .ecs.systems.collision import SoftSeparationProcessor
+from .ecs.systems.markers import GroundMarkerProcessor
 from .ecs.systems.movement import JumpArcProcessor, MovementProcessor
+from .rendering.markers import render_ground_markers
 from .rendering.pipeline import RenderPipeline
 from .rendering.skeleton_renderer import render_base_players
 
@@ -32,6 +37,7 @@ class AppContext:
     pipeline: RenderPipeline
     input: InputController
     loop: FixedTimestep
+    debug_state: DebugState
 
     # Active zone, player reference, and loop flag
     zone: ZoneDef
@@ -67,16 +73,20 @@ class App:
         )
         pipeline = RenderPipeline()
         loop = FixedTimestep(sim_hz=config.timing.sim_hz)
+        debug_state = DebugState.from_config(config.debug, sim_hz=config.timing.sim_hz)
         zone = DEFAULT_ZONE
 
-        # Register ECS processors (movement runs before leaps so touchdown shows full squash).
+        # Register ECS processors (movement before leaps for full landing squash).
         esper.clear_database()
         esper.add_processor(MovementProcessor(config.gameplay))
         esper.add_processor(JumpArcProcessor(config.gameplay))
+        esper.add_processor(SoftSeparationProcessor())
+        esper.add_processor(GroundMarkerProcessor())
 
         player_eid = esper.create_entity(
             Transform(speed=config.gameplay.player.move_speed),
             BaseBody(),
+            Collider(radius=16.0),
         )
 
         camera.sync_viewport(*screen.get_size())
@@ -85,6 +95,7 @@ class App:
         input_controller = InputController(
             camera=camera,
             player_eid=player_eid,
+            debug_state=debug_state,
             get_config=lambda: self.context.config,
             get_viewport_size=screen.get_size,
             on_quit=self._stop,
@@ -99,6 +110,7 @@ class App:
             pipeline=pipeline,
             input=input_controller,
             loop=loop,
+            debug_state=debug_state,
             zone=zone,
             player_eid=player_eid,
             running=True,
@@ -112,7 +124,7 @@ class App:
             dt = context.clock.tick(context.config.timing.fps) / 1000.0
 
             context.input.poll()
-            context.loop.step(dt, esper.process)
+            context.debug_state.sim_steps_last_frame = context.loop.step(dt, esper.process)
 
             self._update_camera(dt)
             self._render()
@@ -134,6 +146,7 @@ class App:
 
         self.context.config = new_config
         self.context.camera.apply_config(new_config.camera)
+        self.context.debug_state.apply_config(new_config.debug)
 
         movement_processor = esper.get_processor(MovementProcessor)
         if movement_processor is not None:
@@ -152,15 +165,26 @@ class App:
         self.context.camera.update(transform.x, transform.y, dt)
 
     def _render(self) -> None:
-        """Queue visible entities and flush the layered rendering pipeline."""
+        """Queue visible entities, flush the pipeline, and draw the debug overlay."""
         context = self.context
 
+        render_ground_markers(context.pipeline, context.camera)
         render_base_players(
             context.pipeline,
             context.camera,
             context.config.gameplay,
         )
         context.pipeline.flush(context.screen, context.camera, context.zone)
+
+        if context.debug_state.enabled:
+            render_debug_overlay(
+                context.screen,
+                context.clock,
+                context.camera,
+                context.pipeline,
+                context.debug_state,
+                context.config.gameplay,
+            )
 
         pygame.display.flip()
 

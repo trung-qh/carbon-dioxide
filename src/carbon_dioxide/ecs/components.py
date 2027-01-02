@@ -71,3 +71,26 @@ class BaseBody:
     skin: Palette = field(default_factory=lambda: dict(_DEFAULT_SKIN))
     hair: Palette = field(default_factory=lambda: dict(_DEFAULT_HAIR))
     cloth: Palette = field(default_factory=lambda: dict(_DEFAULT_CLOTH))
+
+
+@dataclass
+class Collider:
+    """Ground-plane circle collider used for soft entity separation."""
+
+    radius: float = 16.0
+    solid: bool = True
+
+
+@dataclass
+class GroundMarker:
+    """Expanding ground ring that marks where the player clicked to walk."""
+
+    # World-space click location on the ground plane
+    x: float
+    y: float
+
+    # Ring lifetime and expansion size (in world units)
+    timer: float = 0.0
+    duration: float = 0.45
+    start_radius: float = 4.0
+    max_radius: float = 20.0

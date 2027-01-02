@@ -73,6 +73,31 @@ class _LimbPose:
     front_hand: Point2D
 
 
+def resolve_player_sockets(
+    camera: Camera,
+    transform: Transform,
+    gameplay_config: GameplayConfig,
+) -> tuple[Point2D, Point2D, Point2D]:
+    """Return screen-space `(hip, torso, head)` socket coordinates for a player entity."""
+    anim = gameplay_config.animation
+    scale = camera.zoom * anim.hero_scale
+
+    facing_x = math.cos(transform.facing_angle)
+    facing_sign = 1.0 if facing_x >= 0.0 else -1.0
+    airborne = transform.z > 0.5
+
+    squash = _compute_landing_squash(
+        transform.landing_timer,
+        gameplay_config.leap.landing_squash_duration,
+    )
+    body_offset_y = _compute_body_offset_y(transform, anim, airborne, squash)
+
+    base_x, ground_y = camera.world_to_screen(transform.x, transform.y, transform.z)
+    sockets = _compute_sockets(base_x, ground_y, body_offset_y, facing_sign, scale)
+
+    return sockets.hip_center, sockets.torso_center, sockets.head_center
+
+
 def render_base_players(
     pipeline: RenderPipeline,
     camera: Camera,
