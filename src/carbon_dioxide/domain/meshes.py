@@ -36,3 +36,14 @@ def mirror_y_poly(half_pts: tuple[Point2D, ...]) -> tuple[Point2D, ...]:
     )
 
     return half_pts + lower
+
+
+def mirror_x_poly(half_pts: tuple[Point2D, ...]) -> tuple[Point2D, ...]:
+    """Mirror left-half points (`x <= 0`) across `x = 0` to close a symmetric polygon."""
+    right = tuple(
+        (-x, y)
+        for x, y in reversed(half_pts)
+        if x < 0.0
+    )
+
+    return half_pts + right

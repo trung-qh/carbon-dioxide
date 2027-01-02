@@ -19,6 +19,9 @@ THREE_TONE_ROLES = ("light", "base", "shade")
 TOP_LEFT_LIGHT_THRESHOLD = 0.80
 BOTTOM_RIGHT_SHADE_THRESHOLD = 0.25
 
+# Skip vertical-flip blits right through horizontal so capes never snap across the pivot
+SCALE_Y_SKIP_THRESHOLD = 0.06
+
 # Isometric chunk grid layout (staggered rows form a seamless 4x4 diamond repeat)
 CHUNK_COLUMNS = 4
 CHUNK_ROWS = 8
@@ -36,11 +39,14 @@ class BakedSprite:
 
 
 class SurfaceCache:
-    """Bakes `(mesh_id, palette, scale, flip_x)` combinations into SRCALPHA surfaces once."""
+    """Bakes `(mesh_id, palette, scale, flip_x, relight)` into SRCALPHA surfaces once."""
 
     def __init__(self) -> None:
         """Initialize an empty offscreen sprite cache."""
-        self._cache: dict[tuple[str, tuple[tuple[str, Color], ...], float, bool], BakedSprite] = {}
+        self._cache: dict[
+            tuple[str, tuple[tuple[str, Color], ...], float, bool, bool],
+            BakedSprite,
+        ] = {}
 
     def get_mesh(
         self,
@@ -48,17 +54,24 @@ class SurfaceCache:
         palette: Palette,
         scale: float,
         flip_x: bool = False,
+        relight: bool = True,
     ) -> BakedSprite:
-        """Return a cached baked sprite for the given mesh, palette, scale, and flip state."""
+        """Return a cached baked sprite for the given mesh, palette, scale, and flip."""
         quantized_scale = round(scale, SCALE_CACHE_PRECISION)
         palette_key = tuple(sorted(palette.items()))
-        cache_key = (mesh.mesh_id, palette_key, quantized_scale, flip_x)
+        cache_key = (mesh.mesh_id, palette_key, quantized_scale, flip_x, relight)
 
         cached = self._cache.get(cache_key)
         if cached is not None:
             return cached
 
-        baked = self._bake_mesh(mesh, palette, quantized_scale, flip_x=flip_x)
+        baked = self._bake_mesh(
+            mesh,
+            palette,
+            quantized_scale,
+            flip_x=flip_x,
+            relight=relight,
+        )
         self._cache[cache_key] = baked
 
         return baked
@@ -69,8 +82,9 @@ class SurfaceCache:
         palette: Palette,
         scale: float,
         flip_x: bool = False,
+        relight: bool = True,
     ) -> BakedSprite:
-        """Rasterize a Mesh2D, mirroring geometry and keeping top-left lighting when flipped."""
+        """Rasterize a Mesh2D, optionally re-scoring 3-tone facets when flipped."""
         facets = _mirror_facets(mesh.facets) if flip_x else mesh.facets
         pivot_x = -mesh.pivot[0] if flip_x else mesh.pivot[0]
         pivot_y = mesh.pivot[1]
@@ -90,7 +104,7 @@ class SurfaceCache:
         origin_x = -min_x
         origin_y = -min_y
 
-        for facet, role in _facets_with_roles(facets, relight=flip_x):
+        for facet, role in _facets_with_roles(facets, relight=(flip_x and relight)):
             screen_points = [
                 (origin_x + x * scale, origin_y + y * scale)
                 for (x, y) in facet.points
@@ -324,8 +338,10 @@ class RenderPipeline:
         angle_deg: float,
         layer: int = 0,
         flip_x: bool = False,
+        scale_y: float = 1.0,
+        relight: bool = True,
     ) -> None:
-        """Queue a rotated Mesh2D blit sorted by world Y coordinate and layer."""
+        """Queue a rotated (and optionally vertically flipped) Mesh2D blit."""
         self.submit(
             sort_y=sort_y,
             layer=layer,
@@ -338,6 +354,8 @@ class RenderPipeline:
                 scale,
                 angle_deg=angle_deg,
                 flip_x=flip_x,
+                scale_y=scale_y,
+                relight=relight,
             ),
         )
 
@@ -365,14 +383,38 @@ class RenderPipeline:
         scale: float,
         angle_deg: float,
         flip_x: bool = False,
+        scale_y: float = 1.0,
+        relight: bool = True,
     ) -> None:
-        """Blit a cached Mesh2D rotated around its pivot using `rotozoom`."""
-        baked = self.surfaces.get_mesh(mesh, palette, scale, flip_x=flip_x)
-        rotated = pygame.transform.rotozoom(baked.surface, angle_deg, 1.0)
+        """Blit a cached Mesh2D rotated around its pivot (supports vertical flip)."""
+        if abs(scale_y) < SCALE_Y_SKIP_THRESHOLD:
+            return
 
-        # Rotate the pivot-to-center vector so the grip stays pinned to the hand socket.
-        center_dx = baked.surface.get_width() * 0.5 - baked.offset_x
-        center_dy = baked.surface.get_height() * 0.5 - baked.offset_y
+        baked = self.surfaces.get_mesh(
+            mesh,
+            palette,
+            scale,
+            flip_x=flip_x,
+            relight=relight,
+        )
+        source = baked.surface
+        offset_y = baked.offset_y
+
+        if scale_y != 1.0:
+            height_factor = abs(scale_y)
+            new_h = max(1, int(round(source.get_height() * height_factor)))
+            source = pygame.transform.smoothscale(source, (source.get_width(), new_h))
+            offset_y *= height_factor
+
+            if scale_y < 0.0:
+                source = pygame.transform.flip(source, False, True)
+                offset_y = new_h - offset_y
+
+        rotated = pygame.transform.rotozoom(source, angle_deg, 1.0)
+
+        # Rotate the pivot-to-center vector so the grip/collar stays pinned to its socket.
+        center_dx = source.get_width() * 0.5 - baked.offset_x
+        center_dy = source.get_height() * 0.5 - offset_y
         offset = pygame.Vector2(center_dx, center_dy).rotate(-angle_deg)
 
         blit_x = x + offset.x - rotated.get_width() * 0.5

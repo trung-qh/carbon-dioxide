@@ -8,10 +8,10 @@ import pygame
 
 from ..core.camera import Camera
 from ..core.config import GameplayConfig
+from ..domain.catalogs.armors import ARMOR_ORDER, ARMORS
 from ..domain.catalogs.weapons import WEAPON_ORDER, WEAPONS
 from ..domain.meshes import Color, Point2D
 from ..ecs.components import BaseBody, Collider, EquipmentLoadout, EquippedItem, JumpArc, Transform
-from ..rendering.pipeline import RenderPipeline
 from ..rendering.skeleton_renderer import resolve_player_sockets
 from .state import DebugState
 
@@ -75,13 +75,10 @@ def render_debug_overlay(
     screen: pygame.Surface,
     clock: pygame.Clock,
     camera: Camera,
-    pipeline: RenderPipeline,
     debug_state: DebugState,
     gameplay_config: GameplayConfig | None = None,
 ) -> None:
     """Draw all enabled debug layers, telemetry, and the clickable right-hand pane."""
-    del pipeline  # Reserved for future debug draw submissions.
-
     debug_state.clear_click_targets()
     if not debug_state.enabled:
         return
@@ -313,8 +310,8 @@ def _draw_debug_pane(
         screen.blit(text, (swatch_rect.right + 8, cursor_y))
         cursor_y += text.get_height() + 4
 
-    # Step 2A weapon cycling controls at the bottom of the pane.
-    _draw_weapon_controls(screen, pane_rect, debug_state, fonts)
+    # Weapon and armor tier cycling controls at the bottom of the pane.
+    _draw_equipment_controls(screen, pane_rect, debug_state, fonts)
 
     # Register pane background last so empty clicks inside the dock don't walk the player.
     debug_state.register_click_target(pane_rect, lambda: None)
@@ -343,18 +340,18 @@ def _draw_toggle_button(
     screen.blit(status_surf, (rect.right - status_surf.get_width() - 10, text_y))
 
 
-def _draw_weapon_controls(
+def _draw_equipment_controls(
     screen: pygame.Surface,
     pane_rect: pygame.Rect,
     debug_state: DebugState,
     fonts: _DebugFonts,
 ) -> None:
-    """Render clickable `<` / `>` cycling controls for Sword tier at pane bottom."""
+    """Render clickable `<` / `>` cycling rows for Sword and Armor tiers."""
     loadout = _get_player_loadout()
     if loadout is None:
         return
 
-    box_height = 68
+    box_height = 104
     box_rect = pygame.Rect(
         pane_rect.x + PANEL_PADDING,
         pane_rect.bottom - box_height - PANEL_PADDING,
@@ -364,25 +361,42 @@ def _draw_weapon_controls(
     pygame.draw.rect(screen, (28, 36, 33), box_rect, border_radius=4)
     pygame.draw.rect(screen, PANEL_BORDER_COLOR, box_rect, 1, border_radius=4)
 
-    title = fonts.small.render("WEAPON TEST", True, TEXT_MUTED)
+    title = fonts.small.render("EQUIPMENT TEST", True, TEXT_MUTED)
     screen.blit(title, (box_rect.x + 10, box_rect.y + 8))
 
     sword_value = "None"
     if loadout.weapon is not None and loadout.weapon.item_id in WEAPONS:
         sword_value = WEAPONS[loadout.weapon.item_id].name
 
+    armor_value = "None"
+    if loadout.armor is not None and loadout.armor.item_id in ARMORS:
+        armor_value = ARMORS[loadout.armor.item_id].name
+
+    row_y = box_rect.y + 30
     _draw_cycler_row(
         screen,
         debug_state,
         box_rect.x + 8,
-        box_rect.y + 30,
+        row_y,
         box_rect.width - 16,
         "Sword",
         sword_value,
-        TEXT_PRIMARY,
         fonts.body,
-        on_prev=lambda: _cycle_weapon(loadout, -1),
-        on_next=lambda: _cycle_weapon(loadout, 1),
+        on_prev=lambda: _cycle_slot(loadout, "weapon", WEAPON_ORDER, -1),
+        on_next=lambda: _cycle_slot(loadout, "weapon", WEAPON_ORDER, 1),
+    )
+
+    _draw_cycler_row(
+        screen,
+        debug_state,
+        box_rect.x + 8,
+        row_y + 34,
+        box_rect.width - 16,
+        "Armor",
+        armor_value,
+        fonts.body,
+        on_prev=lambda: _cycle_slot(loadout, "armor", ARMOR_ORDER, -1),
+        on_next=lambda: _cycle_slot(loadout, "armor", ARMOR_ORDER, 1),
     )
 
 
@@ -394,7 +408,6 @@ def _draw_cycler_row(
     width: int,
     label: str,
     value: str,
-    value_color: Color,
     font: pygame.font.Font,
     on_prev: Callable[[], None],
     on_next: Callable[[], None],
@@ -421,9 +434,9 @@ def _draw_cycler_row(
     debug_state.register_click_target(next_rect, on_next)
 
     center_x = x + width // 2
-    combined = f"{label}: "
-    label_surf = font.render(combined, True, TEXT_MUTED)
-    value_surf = font.render(value, True, value_color)
+    label_prefix = f"{label}: "
+    label_surf = font.render(label_prefix, True, TEXT_MUTED)
+    value_surf = font.render(value, True, TEXT_PRIMARY)
     total_w = label_surf.get_width() + value_surf.get_width()
     start_x = center_x - total_w // 2
     text_y = y + (row_height - label_surf.get_height()) // 2
@@ -440,15 +453,21 @@ def _get_player_loadout() -> EquipmentLoadout | None:
     return None
 
 
-def _cycle_weapon(loadout: EquipmentLoadout, delta: int) -> None:
-    """Cycle the active sword through `None -> tier_1 -> ... -> tier_5`."""
-    options: list[str | None] = [None, *WEAPON_ORDER]
-    current_id = loadout.weapon.item_id if loadout.weapon is not None else None
+def _cycle_slot(
+    loadout: EquipmentLoadout,
+    slot_attr: str,
+    order: tuple[str, ...],
+    delta: int,
+) -> None:
+    """Cycle one equipment slot through `None -> order[0] -> ... -> order[-1]`."""
+    options: list[str | None] = [None, *order]
+    current: EquippedItem | None = getattr(loadout, slot_attr)
+    current_id = current.item_id if current is not None else None
 
     index = options.index(current_id) if current_id in options else 0
     next_id = options[(index + delta) % len(options)]
 
-    loadout.weapon = None if next_id is None else EquippedItem(item_id=next_id)
+    setattr(loadout, slot_attr, None if next_id is None else EquippedItem(item_id=next_id))
 
 
 def _flip_flag(debug_state: DebugState, attr_name: str) -> None:

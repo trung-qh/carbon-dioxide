@@ -59,7 +59,7 @@ class AnimationConfig:
     # Idle breathing and visual scale
     idle_breath_rate: float
     idle_breath_amp: float
-    hero_scale: float
+    player_scale: float
 
 
 @dataclass(frozen=True)
@@ -166,7 +166,7 @@ def _parse_gameplay(data: dict[str, dict[str, object]]) -> GameplayConfig:
         walk_bob_height=float(anim_raw["walk_bob_height"]),
         idle_breath_rate=float(anim_raw["idle_breath_rate"]),
         idle_breath_amp=float(anim_raw["idle_breath_amp"]),
-        hero_scale=float(anim_raw["hero_scale"]),
+        player_scale=float(anim_raw["player_scale"]),
     )
 
     return GameplayConfig(

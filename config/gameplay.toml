@@ -58,7 +58,7 @@ idle_breath_amp = 0.9
 
 # Visual size multiplier for the player, shadow, and landing dust.
 # Higher draws larger; 1.0 is default size. Min: 0.1 (recommended: 0.5 to 3.0).
-hero_scale = 1.0
+player_scale = 1.0
 
 [debug]
 # Master toggle for the debug overlay and right-hand pane (also toggled with F3).

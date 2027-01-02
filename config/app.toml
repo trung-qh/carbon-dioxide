@@ -7,11 +7,11 @@ title = "Carbon Dioxide (CO2)"
 
 # Logical window width in pixels (1152 displays as 1440px at 125% desktop scaling).
 # Higher shows more of the world. Min: 1 (recommended: 640 to 3840). Restart required.
-width = 1152
+width = 960
 
 # Logical window height in pixels (720 displays as 900px at 125% desktop scaling).
 # Higher shows more of the world. Min: 1 (recommended: 360 to 2160). Restart required.
-height = 720
+height = 600
 
 [timing]
 # Target screen refreshes per second.

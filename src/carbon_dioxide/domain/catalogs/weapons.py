@@ -272,10 +272,8 @@ WEAPONS: dict[str, WeaponDef] = {
         mesh=_build_tier_1_mesh(),
         palette={
             "light": (184, 190, 200),
-            "base": (142, 150, 164),
             "shade": (100, 108, 122),
             "guard": (180, 123, 68),
-            "accent": (212, 160, 104),
             "grip": (112, 74, 46),
             "outline": (38, 40, 46),
         },
@@ -289,7 +287,6 @@ WEAPONS: dict[str, WeaponDef] = {
             "base": (168, 184, 204),
             "shade": (116, 132, 154),
             "guard": (207, 160, 74),
-            "accent": (232, 196, 114),
             "grip": (36, 48, 76),
             "outline": (34, 40, 50),
         },
@@ -314,7 +311,6 @@ WEAPONS: dict[str, WeaponDef] = {
         mesh=_build_tier_4_mesh(),
         palette={
             "light": (104, 116, 136),
-            "base": (66, 74, 88),
             "shade": (40, 46, 56),
             "guard": (240, 196, 72),
             "accent": (82, 232, 200),

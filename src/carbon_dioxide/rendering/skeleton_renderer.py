@@ -8,6 +8,7 @@ import pygame
 
 from ..core.camera import Camera
 from ..core.config import AnimationConfig, GameplayConfig
+from ..domain.catalogs.armors import ARMORS, ArmorSetDef
 from ..domain.catalogs.player import (
     BASE_HAIR_MESH,
     BASE_HEAD_MESH,
@@ -16,7 +17,7 @@ from ..domain.catalogs.player import (
 )
 from ..domain.catalogs.weapons import WEAPONS
 from ..domain.meshes import Color, Point2D
-from ..ecs.components import BaseBody, EquipmentLoadout, Transform
+from ..ecs.components import BaseBody, EquipmentLoadout, JumpArc, Transform
 from .pipeline import RenderPipeline
 
 # Ground shadow and landing dust colors and sizing
@@ -29,7 +30,7 @@ SHADOW_COLOR: Color = (8, 12, 10)
 DUST_COLOR: Color = (190, 205, 195)
 DUST_MAX_RADIUS = 24.0
 
-# Logical-unit skeleton proportions (multiplied by camera.zoom * hero_scale)
+# Logical-unit skeleton proportions (multiplied by camera.zoom * player_scale)
 HIP_HEIGHT = 12.0
 HIP_HALF_WIDTH = 3.2
 TORSO_OFFSET_Y = 5.5
@@ -44,14 +45,26 @@ FOOT_RADIUS = 2.1
 # Directional facing cues (above horizontal looks away; below looks toward camera)
 NORTH_FACING_THRESHOLD = 0.0
 SIDE_FACING_THRESHOLD = 0.35
+AIRBORNE_Z_THRESHOLD = 0.5
 EYE_COLOR: Color = (38, 28, 24)
 
 # Relaxed downward sword carry blending facing direction with gravity
-SWORD_FACING_SPREAD = 0.90
-SWORD_DOWN_BIAS = 0.72
-SWORD_VERTICAL_TILT = 0.32
+SWORD_FACING_SPREAD = 0.96
+SWORD_DOWN_BIAS = 0.34
+SWORD_VERTICAL_TILT = 0.20
+SWORD_NORTH_BAND = 0.2
 SWORD_NORTH_OUTWARD_NUDGE = 0.28
 SWORD_WALK_SWAY_DEG = 8.0
+
+# Rigid pendulum cape sway anchored at the shoulder collar pivot
+CAPE_IDLE_SWAY_DEG = 1.6
+CAPE_WALK_SWAY_DEG = 5.5
+CAPE_TRAIL_ANGLE_DEG = 11.0
+CAPE_AIRBORNE_TRAIL_BONUS_DEG = 8.0
+CAPE_VERTICAL_TRAIL_DEADZONE = 0.1
+CAPE_FLIP_START_PROGRESS = 0.42
+CAPE_FLIP_MAX_PITCH_DEG = 152.0
+CAPE_EXPOSE_SCALE_Y = 0.85
 
 
 @dataclass(frozen=True)
@@ -88,11 +101,11 @@ def resolve_player_sockets(
 ) -> tuple[Point2D, Point2D, Point2D]:
     """Return screen-space `(hip, torso, head)` socket coordinates for a player entity."""
     anim = gameplay_config.animation
-    scale = camera.zoom * anim.hero_scale
+    scale = camera.zoom * anim.player_scale
 
     facing_x = math.cos(transform.facing_angle)
     facing_sign = 1.0 if facing_x >= 0.0 else -1.0
-    airborne = transform.z > 0.5
+    airborne = transform.z > AIRBORNE_Z_THRESHOLD
 
     squash = _compute_landing_squash(
         transform.landing_timer,
@@ -130,17 +143,17 @@ def resolve_socket_layers(facing_angle: float) -> dict[str, int]:
             "cape": 9,
         }
 
-    # Facing away (NW/N): right hand lowest, then sword, then body.
+    # Facing away (NW/N): right hand lowest, then sword, then body (distinct ints).
     if facing_away:
         return {
             "main_arm": 1,
             "weapon": 2,
-            "off_arm": 2,
-            "legs": 3,
-            "pelvis": 4,
-            "torso": 5,
-            "head": 6,
-            "cape": 7,
+            "off_arm": 3,
+            "legs": 4,
+            "pelvis": 5,
+            "torso": 6,
+            "head": 7,
+            "cape": 8,
         }
 
     # Facing camera (SE/E/S): right hand on top, then sword, then rest of body.
@@ -177,6 +190,7 @@ def render_base_players(
     """Queue ground decals and layer-ordered draw calls for all base players."""
     for entity_id, (transform, body) in esper.get_components(Transform, BaseBody):
         loadout = esper.try_component(entity_id, EquipmentLoadout)
+        jump_arc = esper.try_component(entity_id, JumpArc)
         submit_base_player(
             pipeline,
             camera,
@@ -184,6 +198,7 @@ def render_base_players(
             body,
             gameplay_config,
             loadout=loadout,
+            jump_arc=jump_arc,
         )
 
 
@@ -194,6 +209,7 @@ def submit_base_player(
     body: BaseBody,
     gameplay_config: GameplayConfig,
     loadout: EquipmentLoadout | None = None,
+    jump_arc: JumpArc | None = None,
 ) -> None:
     """Queue one base player's decals and facing-ordered socket draw commands."""
     _submit_ground_decals(
@@ -204,7 +220,7 @@ def submit_base_player(
     )
 
     anim = gameplay_config.animation
-    scale = camera.zoom * anim.hero_scale
+    scale = camera.zoom * anim.player_scale
 
     facing_x = math.cos(transform.facing_angle)
     facing_y = math.sin(transform.facing_angle)
@@ -212,7 +228,7 @@ def submit_base_player(
     flip_x = facing_x < 0.0
     facing_away = facing_y < NORTH_FACING_THRESHOLD
     show_back_hair = facing_away
-    airborne = transform.z > 0.5
+    airborne = transform.z > AIRBORNE_Z_THRESHOLD
 
     squash = _compute_landing_squash(
         transform.landing_timer,
@@ -256,8 +272,23 @@ def submit_base_player(
         off_shoulder, off_hand, off_arm_color = sockets.back_shoulder, pose.back_hand, back_limb_color
 
     sword_angle_deg, sword_flip_x = _compute_sword_orientation(transform)
+    armor = _resolve_armor(loadout)
     layers = resolve_socket_layers(transform.facing_angle)
     sort_y = transform.y
+
+    cape_expose_back = False
+    if armor is not None and armor.cape_mesh is not None:
+        cape_expose_back = _submit_cape_socket(
+            pipeline,
+            sort_y,
+            layers["cape"],
+            armor,
+            sockets.torso_center,
+            transform,
+            airborne,
+            jump_arc,
+            scale,
+        )
 
     pipeline.submit(
         sort_y=sort_y,
@@ -270,6 +301,8 @@ def submit_base_player(
             front_limb_color,
             limb_width,
             foot_radius,
+            armor=armor,
+            scale=scale,
         ),
     )
     pipeline.submit_mesh(
@@ -281,6 +314,17 @@ def submit_base_player(
         scale=scale,
         layer=layers["pelvis"],
     )
+    if armor is not None:
+        pipeline.submit_mesh(
+            sort_y=sort_y,
+            mesh=armor.pelvis_mesh,
+            palette=armor.palette,
+            x=sockets.hip_center[0],
+            y=sockets.hip_center[1],
+            scale=scale,
+            layer=layers["pelvis"],
+        )
+
     pipeline.submit(
         sort_y=sort_y,
         layer=layers["off_arm"],
@@ -291,6 +335,8 @@ def submit_base_player(
             off_arm_color,
             limb_width,
             hand_radius,
+            armor=armor,
+            is_left_side=(off_shoulder[0] < sockets.torso_center[0]),
         ),
     )
     pipeline.submit_mesh(
@@ -302,6 +348,23 @@ def submit_base_player(
         scale=scale,
         layer=layers["torso"],
     )
+    if armor is not None:
+        # Use the emblem-free back chest mesh when a lifted cape exposes the back.
+        chest_mesh = (
+            armor.back_chest_mesh
+            if facing_away and cape_expose_back and armor.back_chest_mesh is not None
+            else armor.chest_mesh
+        )
+        pipeline.submit_mesh(
+            sort_y=sort_y,
+            mesh=chest_mesh,
+            palette=armor.palette,
+            x=sockets.torso_center[0],
+            y=sockets.torso_center[1],
+            scale=scale,
+            layer=layers["torso"],
+        )
+
     _submit_head_socket(
         pipeline,
         sort_y,
@@ -313,6 +376,7 @@ def submit_base_player(
         scale,
         show_back_hair,
         flip_x,
+        armor=armor,
     )
     _submit_weapon_socket(
         pipeline,
@@ -334,8 +398,99 @@ def submit_base_player(
             main_arm_color,
             limb_width,
             hand_radius,
+            armor=armor,
+            is_left_side=(main_shoulder[0] < sockets.torso_center[0]),
         ),
     )
+
+
+def _submit_cape_socket(
+    pipeline: RenderPipeline,
+    sort_y: float,
+    layer: int,
+    armor: ArmorSetDef,
+    torso_center: Point2D,
+    transform: Transform,
+    airborne: bool,
+    jump_arc: JumpArc | None,
+    scale: float,
+) -> bool:
+    """Queue the cape from its collar pivot and return True if lifted off the back."""
+    if armor.cape_mesh is None:
+        return False
+
+    anchor_x = torso_center[0] + armor.cape_mesh.pivot[0] * scale
+    anchor_y = torso_center[1] + armor.cape_mesh.pivot[1] * scale
+    angle_deg, scale_y = _compute_cape_motion(transform, airborne, jump_arc)
+
+    pipeline.submit_rotated_mesh(
+        sort_y=sort_y,
+        mesh=armor.cape_mesh,
+        palette=armor.palette,
+        x=anchor_x,
+        y=anchor_y,
+        scale=scale,
+        angle_deg=angle_deg,
+        layer=layer,
+        scale_y=scale_y,
+    )
+
+    return scale_y < CAPE_EXPOSE_SCALE_Y
+
+
+def _compute_cape_motion(
+    transform: Transform,
+    airborne: bool,
+    jump_arc: JumpArc | None,
+) -> tuple[float, float]:
+    """Return `(angle_deg, scale_y)` for cape sway, trail, and leap-descent flip."""
+    facing_x = math.cos(transform.facing_angle)
+
+    if airborne:
+        # Positive rotozoom swings the bottom hem right, so trail opposite facing_x.
+        trail_dir = -facing_x if abs(facing_x) >= CAPE_VERTICAL_TRAIL_DEADZONE else -1.0
+        trail_deg = trail_dir * (CAPE_TRAIL_ANGLE_DEG + CAPE_AIRBORNE_TRAIL_BONUS_DEG)
+        sway_deg = math.sin(transform.run_phase) * (CAPE_WALK_SWAY_DEG * 0.5)
+        scale_y = _compute_cape_jump_scale_y(jump_arc)
+
+        # Reverse side tilt after flipping vertically so the hem still trails backward.
+        if scale_y < 0.0:
+            trail_deg = -trail_deg
+
+        return trail_deg + sway_deg, scale_y
+
+    if transform.is_moving:
+        trail_deg = -facing_x * CAPE_TRAIL_ANGLE_DEG
+        sway_deg = math.sin(transform.run_phase) * CAPE_WALK_SWAY_DEG
+
+        return trail_deg + sway_deg, 1.0
+
+    return math.sin(transform.bob_phase) * CAPE_IDLE_SWAY_DEG, 1.0
+
+
+def _compute_cape_jump_scale_y(jump_arc: JumpArc | None) -> float:
+    """Foreshorten and flip the cape upward as the player passes the jump apex and falls."""
+    if jump_arc is None or jump_arc.duration <= 0.0:
+        return 1.0
+
+    progress = max(0.0, min(1.0, jump_arc.timer / jump_arc.duration))
+    if progress <= CAPE_FLIP_START_PROGRESS:
+        return 1.0
+
+    # Smoothly pitch from 0 deg (down) through 90 deg (flat) up to ~152 deg (flipped up).
+    fall_t = (progress - CAPE_FLIP_START_PROGRESS) / (1.0 - CAPE_FLIP_START_PROGRESS)
+    eased = math.sin(fall_t * math.pi * 0.5)
+    pitch_rad = math.radians(eased * CAPE_FLIP_MAX_PITCH_DEG)
+
+    return math.cos(pitch_rad)
+
+
+def _resolve_armor(loadout: EquipmentLoadout | None) -> ArmorSetDef | None:
+    """Return the equipped ArmorSetDef, or None when unarmored."""
+    if loadout is None or loadout.armor is None:
+        return None
+
+    return ARMORS.get(loadout.armor.item_id)
 
 
 def _submit_weapon_socket(
@@ -356,6 +511,7 @@ def _submit_weapon_socket(
     if weapon is None:
         return
 
+    # Disable flip relighting so mirrored swords keep their authored bevel and fuller tones.
     pipeline.submit_rotated_mesh(
         sort_y=sort_y,
         mesh=weapon.mesh,
@@ -366,6 +522,7 @@ def _submit_weapon_socket(
         angle_deg=angle_deg,
         layer=layer,
         flip_x=flip_x,
+        relight=False,
     )
 
 
@@ -378,9 +535,10 @@ def _compute_sword_orientation(transform: Transform) -> tuple[float, bool]:
     blade_dx = facing_x * SWORD_FACING_SPREAD
     blade_dy = SWORD_DOWN_BIAS + facing_y * SWORD_VERTICAL_TILT
 
-    # Tilt straight-north carry slightly outward so it reads past the body.
-    if abs(facing_x) < 0.2 and facing_y < 0.0:
-        blade_dx += SWORD_NORTH_OUTWARD_NUDGE
+    # Ramp the straight-north outward nudge smoothly so sweeping past North never pops.
+    if abs(facing_x) < SWORD_NORTH_BAND and facing_y < 0.0:
+        north_blend = 1.0 - abs(facing_x) / SWORD_NORTH_BAND
+        blade_dx += SWORD_NORTH_OUTWARD_NUDGE * north_blend
 
     walk_sway = math.sin(transform.run_phase) * SWORD_WALK_SWAY_DEG if transform.is_moving else 0.0
 
@@ -404,8 +562,11 @@ def _draw_legs(
     main_color: Color,
     limb_width: int,
     foot_radius: int,
+    armor: ArmorSetDef | None = None,
+    scale: float = 1.0,
 ) -> None:
-    """Draw both bare legs in back-to-front order."""
+    """Draw both legs in back-to-front order with optional greaves and boots."""
+    back_is_left = sockets.back_hip[0] < sockets.hip_center[0]
     _draw_leg(
         screen,
         sockets.back_hip,
@@ -414,6 +575,9 @@ def _draw_legs(
         off_color,
         limb_width,
         foot_radius,
+        armor=armor,
+        is_left_side=back_is_left,
+        scale=scale,
     )
     _draw_leg(
         screen,
@@ -423,6 +587,9 @@ def _draw_legs(
         main_color,
         limb_width,
         foot_radius,
+        armor=armor,
+        is_left_side=not back_is_left,
+        scale=scale,
     )
 
 
@@ -437,8 +604,9 @@ def _submit_head_socket(
     scale: float,
     show_back_hair: bool,
     flip_x: bool,
+    armor: ArmorSetDef | None = None,
 ) -> None:
-    """Queue head mesh, directional face/back-hair detail, and hair cap at one layer."""
+    """Queue head mesh, hair/back-of-helm, eyes, and optional helmet at one layer."""
     pipeline.submit_mesh(
         sort_y=sort_y,
         mesh=BASE_HEAD_MESH,
@@ -449,29 +617,52 @@ def _submit_head_socket(
         layer=layer,
     )
 
+    hide_hair = armor is not None and armor.hides_hair
+    hide_eyes = armor is not None and armor.hides_eyes
+
     if show_back_hair:
+        back_palette = armor.palette if hide_hair and armor is not None else body.hair
         pipeline.submit(
             sort_y=sort_y,
             layer=layer,
-            draw_fn=lambda screen: _draw_back_hair(screen, head_center, body.hair, scale),
+            draw_fn=lambda screen: _draw_back_hair(screen, head_center, back_palette, scale),
         )
-    else:
+    elif not hide_eyes:
         pipeline.submit(
             sort_y=sort_y,
             layer=layer,
             draw_fn=lambda screen: _draw_eyes(screen, head_center, facing_x, facing_y, scale),
         )
 
-    pipeline.submit_mesh(
-        sort_y=sort_y,
-        mesh=BASE_HAIR_MESH,
-        palette=body.hair,
-        x=head_center[0],
-        y=head_center[1],
-        scale=scale,
-        layer=layer,
-        flip_x=flip_x,
-    )
+    if not hide_hair:
+        pipeline.submit_mesh(
+            sort_y=sort_y,
+            mesh=BASE_HAIR_MESH,
+            palette=body.hair,
+            x=head_center[0],
+            y=head_center[1],
+            scale=scale,
+            layer=layer,
+            flip_x=flip_x,
+        )
+
+    if armor is not None:
+        # Use the visor-free back-of-helm mesh when the player is facing away.
+        helm_mesh = (
+            armor.back_head_mesh
+            if show_back_hair and armor.back_head_mesh is not None
+            else armor.head_mesh
+        )
+
+        pipeline.submit_mesh(
+            sort_y=sort_y,
+            mesh=helm_mesh,
+            palette=armor.palette,
+            x=head_center[0],
+            y=head_center[1],
+            scale=scale,
+            layer=layer,
+        )
 
 
 def _submit_ground_decals(
@@ -482,7 +673,7 @@ def _submit_ground_decals(
 ) -> None:
     """Queue the player's ground shadow and any active landing dust ring."""
     squash_duration = gameplay_config.leap.landing_squash_duration
-    scale = camera.zoom * gameplay_config.animation.hero_scale
+    scale = camera.zoom * gameplay_config.animation.player_scale
 
     def draw_decal(screen: pygame.Surface) -> None:
         """Draw the player's ground shadow and any active landing dust ring."""
@@ -860,11 +1051,43 @@ def _draw_leg(
     color: Color,
     width: int,
     foot_radius: int,
+    armor: ArmorSetDef | None = None,
+    is_left_side: bool = True,
+    scale: float = 1.0,
 ) -> None:
-    """Draw a two-segment bare leg with a rounded foot cap."""
-    pygame.draw.line(screen, color, hip, knee, width)
-    pygame.draw.line(screen, color, knee, foot, width)
-    pygame.draw.circle(screen, color, (int(foot[0]), int(foot[1])), foot_radius)
+    """Draw a two-segment leg with optional trousers, shin greaves, knee cop, and boot."""
+    if armor is None:
+        pygame.draw.line(screen, color, hip, knee, width)
+        pygame.draw.line(screen, color, knee, foot, width)
+        pygame.draw.circle(screen, color, (int(foot[0]), int(foot[1])), foot_radius)
+
+        return
+
+    thigh_color = armor.palette["cloth"] if not armor.has_greaves else (
+        armor.palette["base"] if is_left_side else armor.palette["shade"]
+    )
+    shin_color = (
+        (armor.palette["light"] if is_left_side else armor.palette["shade"])
+        if armor.has_greaves
+        else armor.palette["trim"]
+    )
+    boot_color = armor.palette["trim"] if not armor.has_greaves else armor.palette["shade"]
+    outline = armor.palette["outline"]
+    armored_width = width + max(1, int(scale * 0.8))
+
+    pygame.draw.line(screen, outline, hip, knee, armored_width + 2)
+    pygame.draw.line(screen, thigh_color, hip, knee, armored_width)
+    pygame.draw.line(screen, outline, knee, foot, armored_width + 2)
+    pygame.draw.line(screen, shin_color, knee, foot, armored_width)
+
+    if armor.has_greaves:
+        knee_radius = max(2, int(2.1 * scale))
+        pygame.draw.circle(screen, outline, (int(knee[0]), int(knee[1])), knee_radius + 1)
+        pygame.draw.circle(screen, armor.palette["trim"], (int(knee[0]), int(knee[1])), knee_radius)
+
+    if armor.has_boots:
+        pygame.draw.circle(screen, outline, (int(foot[0]), int(foot[1])), foot_radius + 1)
+        pygame.draw.circle(screen, boot_color, (int(foot[0]), int(foot[1])), foot_radius)
 
 
 def _draw_arm(
@@ -874,7 +1097,26 @@ def _draw_arm(
     color: Color,
     width: int,
     hand_radius: int,
+    armor: ArmorSetDef | None = None,
+    is_left_side: bool = True,
 ) -> None:
-    """Draw a bare arm segment with a hand circle at the end."""
-    pygame.draw.line(screen, color, shoulder, hand, width)
-    pygame.draw.circle(screen, color, (int(hand[0]), int(hand[1])), hand_radius)
+    """Draw an arm segment with optional armored sleeve and gauntlets."""
+    if armor is None:
+        pygame.draw.line(screen, color, shoulder, hand, width)
+        pygame.draw.circle(screen, color, (int(hand[0]), int(hand[1])), hand_radius)
+
+        return
+
+    sleeve_color = (
+        (armor.palette["light"] if is_left_side else armor.palette["shade"])
+        if armor.has_gauntlets
+        else armor.palette["cloth"]
+    )
+    hand_color = armor.palette["trim"] if armor.has_gauntlets else color
+    outline = armor.palette["outline"]
+    armored_width = width + 1
+
+    pygame.draw.line(screen, outline, shoulder, hand, armored_width + 2)
+    pygame.draw.line(screen, sleeve_color, shoulder, hand, armored_width)
+    pygame.draw.circle(screen, outline, (int(hand[0]), int(hand[1])), hand_radius + 1)
+    pygame.draw.circle(screen, hand_color, (int(hand[0]), int(hand[1])), hand_radius)

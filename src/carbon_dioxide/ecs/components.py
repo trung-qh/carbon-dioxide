@@ -105,6 +105,7 @@ class EquippedItem:
 
 @dataclass
 class EquipmentLoadout:
-    """Active equipment slots for an entity (weapons only in Step 2A)."""
+    """Active equipment slots for an entity (base weapon and armor tier)."""
 
     weapon: EquippedItem | None = None
+    armor: EquippedItem | None = None

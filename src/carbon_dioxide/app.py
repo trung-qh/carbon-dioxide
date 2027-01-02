@@ -87,7 +87,10 @@ class App:
             Transform(speed=config.gameplay.player.move_speed),
             BaseBody(),
             Collider(radius=16.0),
-            EquipmentLoadout(weapon=EquippedItem(item_id="tier_1")),
+            EquipmentLoadout(
+                weapon=EquippedItem(item_id="tier_1"),
+                armor=EquippedItem(item_id="tier_1"),
+            ),
         )
 
         camera.sync_viewport(*screen.get_size())
@@ -140,7 +143,7 @@ class App:
         """Hot-reload TOML configs and apply them to live systems."""
         try:
             new_config = load_config()
-        except (OSError, tomllib.TOMLDecodeError, KeyError, ValueError) as error:
+        except (OSError, tomllib.TOMLDecodeError, KeyError, ValueError, TypeError) as error:
             print(f"Config reload failed: {error}")
 
             return
@@ -182,7 +185,6 @@ class App:
                 context.screen,
                 context.clock,
                 context.camera,
-                context.pipeline,
                 context.debug_state,
                 context.config.gameplay,
             )
